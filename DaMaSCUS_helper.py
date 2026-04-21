@@ -134,57 +134,37 @@ class DaMaSCUS_helper:
             else:
                 self.fix_eta(mass,sigmaE,fdm,idname,self.QEDark_outdir)
 
-    def fix_eta(self,mass,sigmaE,fdm,idname,outdir,delete=True,overwrite=True):
-        from scipy.interpolate import PchipInterpolator
+    def fix_eta(self,mass,sigmaE,fdm,idname,outdir):
         import numpy as np
         import os
         # os.system('rm -r ./data/*')
         fname_rhoDam = f'./results/{idname}.rho'
-        rhofiledata = np.loadtxt(fname_rhoDam,delimiter='\t')
-            
-        rho = rhofiledata[:,1]
-        rho_i = rhofiledata[:,0]
-        rho_func = PchipInterpolator(rho_i,rho)
-
+        fdata = np.loadtxt(fname_rhoDam,delimiter='\t')
+        rho = fdata[:,1]
         mass_str = str(np.round(mass,3)).replace('.','_')
         if fdm == 0:
-            dirname = 'Parameter_Scan_Scr'
+            dirname = 'FDM1/DaMaSCUS'
         elif fdm == 2:
-            dirname = 'Parameter_Scan_LM'
+            dirname = 'FDMq2/DaMaSCUS'
 
         write_dir = outdir + dirname + f'/mDM_{mass_str}_MeV_sigmaE_{sigmaE}_cm2/'
         if not os.path.isdir(write_dir):
             os.mkdir(write_dir)
-        else:
-            if overwrite:
-                 os.system(f"rm -r {write_dir}/*.txt")
-        num_rings = len(os.listdir(f'./results/{idname}_histograms/')) //2
-        actual_angles = np.linspace(0,180,num_rings)
-        for isoangle in range(num_rings):
+        for isoangle in range(0,self.isorings):
             fname_DAMASCUS = f'./results/{idname}_histograms/eta.{isoangle}'
-            ai = actual_angles[isoangle]
+            
             fdata = np.loadtxt(fname_DAMASCUS,delimiter='\t')
             vmin = fdata[:,0] * self.s/self.km
             eta = fdata[:,1]*self.km/self.s
             eta_err = fdata[:,3]*self.km/self.s
-
-            #filter vmin = 0
-            filter_indices = np.where(vmin > 0)
-            vmin = vmin[filter_indices]
-            eta = eta[filter_indices]
-            eta_err = eta_err[filter_indices]
-
-
-            eta*=(rho_func(ai)/self.rhoX)
+            eta*=(rho[isoangle]/self.rhoX)
             # print(rho[isoangle]/self.rhoX,self.rhoX,rho[isoangle])
-            eta_err*=(rho_func(ai)/self.rhoX)
+            eta_err*=(rho[isoangle]/self.rhoX)
             import csv
             with open(write_dir+f'DM_Eta_theta_{isoangle}.txt','w') as f:
                 writer = csv.writer(f,delimiter='\t')
                 writer.writerows(zip(vmin,eta,eta_err))
-        if delete:
-            os.system(f"rm -r ./results/{idname}*")
-        return
+        # os.system(f"rm -r ./results/{idname}*")
 
 
 
