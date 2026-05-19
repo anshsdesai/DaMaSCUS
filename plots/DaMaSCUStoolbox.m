@@ -261,7 +261,7 @@ ex={0.054876,-0.494109,0.867666}+{-0.024232,-0.002689,1.546 10^-6}T;
 ey={0.993824,0.110992,0.000352}+{0.001316,-0.011851,0.021267}T;
 ve=29.79 km/sec;
 uE=-ve (Sin[L]+e Sin[2L-\[Omega]])ex+ve (Cos[L]+e Cos[2L-\[Omega]])ey;
-Return[{0,220 ,0} km/sec+{11.1 ,12.2 ,7.3 } km/sec+uE]
+Return[{0,238 ,0} km/sec+{11.1 ,12.2 ,7.3 } km/sec+uE]
 ]
 RotationVelocity[n_:0,{latitude_,longitude_}]:=Module[{ex,ey,T,tLAST,vEq,\[Omega]Rot,GMST,\[Delta],vRot},
 T=n/36525;
