@@ -41,3 +41,11 @@ tests/test_step3
 *.md
 tests
 DaMaSCUS_helper.py
+
+# Un-ignore project infrastructure markdown that should be tracked
+!README.md
+!CLAUDE.md
+!plan/
+!plan/**/*.md
+!.claude/
+!.claude/**/*.md
