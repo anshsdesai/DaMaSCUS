@@ -12,10 +12,50 @@
 #include "PREM.hpp"
 #include "Physical_Parameters.hpp"
 #include "RN_Generators.hpp"
+#include "SRDM_Flux.hpp"
 #include "Trajectory_Simulation.hpp"
 
 using namespace std;
 using namespace std::chrono;
+
+namespace
+{
+Event GenerateIC(std::mt19937& PRNG)
+{
+	if(HaloModel == "SRDMBeam")
+		return SRDMInitialCondition(PRNG, rSunHat);
+	return InitialCondition(0, vEarth, PRNG);
+}
+
+int RingIndex(Event& event)
+{
+	if(HaloModel == "SRDMBeam")
+		return event.SRDMRing(Isodetection_Rings, rSunHat);
+	return event.IsodetectionRing(Isodetection_Rings);
+}
+
+vector<vector<double>> SRDM_EnergyDensity(long double w0[], unsigned long long n0total, long double w[], unsigned long long ntotal, long double w0sq[], long double wsq[], int rings)
+{
+	vector<vector<double>> output;
+	output.reserve(rings);
+	double reference_density = GlobalSRDMFlux.n_eff * pow(cm, -3.0) * mChi;
+	for(int i = 0; i < rings; i++)
+	{
+		double dens = 0.0;
+		double variance = 0.0;
+		if(w0[i] > 0.0 && w[i] > 0.0 && n0total > 0 && ntotal > 0)
+		{
+			dens = 1.0 * (w[i] / ntotal) / (w0[i] / n0total) * reference_density;
+			variance = pow(dens / w[i], 2.0) * wsq[i] + pow(dens / w0[i], 2.0) * w0sq[i];
+		}
+		vector<double> buf;
+		buf.push_back(dens);
+		buf.push_back(sqrt(variance));
+		output.push_back(buf);
+	}
+	return output;
+}
+}	 // namespace
 
 int main(int argc, char* argv[])
 {
@@ -99,14 +139,14 @@ int main(int argc, char* argv[])
 	// Simulation of trajectories without scatterings and without formfactor implementation
 	for(unsigned int i = 0; i < Local_SampleSize_Initial; i++)
 	{
-		Event IC						  = InitialCondition(0, vEarth, PRNG);
+		Event IC						  = GenerateIC(PRNG);
 		Trajectory trajectory			  = ParticleTrack(mChi, sigmaInitial, IC, vcut, PRNG);
 		std::vector<Event> CrossingEvents = trajectory.DepthCrossing(Detector_Depth);
 		Local_Counter_Crossings0 += CrossingEvents.size();
 		// Increment the isodetection counters and record the weighted velocity norm.
 		for(unsigned int j = 0; j < CrossingEvents.size(); j++)
 		{
-			int IsoRing = CrossingEvents[j].IsodetectionRing(Isodetection_Rings);
+			int IsoRing = RingIndex(CrossingEvents[j]);
 			Local_N0[IsoRing]++;
 
 			double speed_ratio = IC.NormVelocity() / CrossingEvents[j].NormVelocity();
@@ -224,7 +264,7 @@ int main(int argc, char* argv[])
 	while(Local_Counter_DatapointsTotal < Isodetection_Rings * Local_SampleSize_Velocity)
 	{
 		// Simulate track.
-		Event IC			  = InitialCondition(0, vEarth, PRNG);
+		Event IC			  = GenerateIC(PRNG);
 		Trajectory trajectory = ParticleTrack(mChi, sigma0, IC, vcut, PRNG);
 		// Increase counter of tracks and scatterings and vcutoff reachers
 		Local_Counter_Tracks++;
@@ -241,7 +281,7 @@ int main(int argc, char* argv[])
 		for(unsigned int j = 0; j < CrossingEvents.size(); j++)
 		{
 			// Which ring?
-			int IsoRing = CrossingEvents[j].IsodetectionRing(Isodetection_Rings);
+			int IsoRing = RingIndex(CrossingEvents[j]);
 			// Increase the weight sums
 			double speed_ratio = IC.NormVelocity() / CrossingEvents[j].NormVelocity();
 			double weight	   = CrossingEvents[j].DataWeight(speed_ratio);
@@ -275,7 +315,15 @@ int main(int argc, char* argv[])
 	MPI_Reduce(&Local_Wsq, &Global_Wsq, Isodetection_Rings, MPI_LONG_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
 
 	// Calculate DM Densities
-	vector<vector<double>> Edensity = DM_EnergyDensity(Global_W0, Global_SampleSize_Initial, Global_W, Global_Counter_Tracks, Global_W0sq, Global_Wsq, Isodetection_Rings);
+	vector<vector<double>> Edensity;
+	if(HaloModel == "SRDMBeam")
+	{
+		Edensity = SRDM_EnergyDensity(Global_W0, Global_SampleSize_Initial, Global_W, Global_Counter_Tracks, Global_W0sq, Global_Wsq, Isodetection_Rings);
+	}
+	else
+	{
+		Edensity = DM_EnergyDensity(Global_W0, Global_SampleSize_Initial, Global_W, Global_Counter_Tracks, Global_W0sq, Global_Wsq, Isodetection_Rings);
+	}
 	vector<vector<double>> Ndensity = DM_NumberDensity(mChi, Edensity);
 	double averageNdensity			= DM_AverageDensity(Ndensity, Isodetection_Rings, Detector_Depth);
 	// Status update and save N(theta) and rho(theta)
@@ -287,6 +335,15 @@ int main(int argc, char* argv[])
 		for(int i = 0; i < Isodetection_Rings; i++)
 			f << 180.0 / Isodetection_Rings * i << "\t" << InUnits(Edensity[i][0], GeV / cm / cm / cm) << "\t" << InUnits(Edensity[i][1], GeV / cm / cm / cm) << endl;	 //<<"\t" <<InUnits(AverageVelocity_0[i],km/sec)<<"\t" <<InUnits(AverageVelocity[i],km/sec)<<endl;// <<"\t" <<Global_N0[i]<<"\t" <<Global_N[i] <<endl;
 		f.close();
+		if(HaloModel == "SRDMBeam")
+		{
+			ofstream stats;
+			stats.open("../data/" + SimID + ".srdm_stats");
+			stats << "transparent_pass_crossings " << Global_Counter_Crossings0 << endl;
+			stats << "main_pass_tracks " << Global_Counter_Tracks << endl;
+			stats << "main_pass_crossings " << Global_Counter_Crossings << endl;
+			stats.close();
+		}
 		// computing time
 		t2			 = high_resolution_clock::now();
 		durationMain = 1e-6 * duration_cast<microseconds>(t2 - t1).count();

@@ -3,7 +3,7 @@
 CXX := mpic++
 CXXFLAGS := -Wall -std=c++11 
 LIB := -lconfig++
-INC := -I include -I /usr/local/include/eigen3
+INC := -I include -I /usr/local/include/eigen3 -I /usr/include/eigen3
 
 #Directories
 SRCDIR := src

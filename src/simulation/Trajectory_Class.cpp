@@ -1,6 +1,7 @@
 #include "Trajectory_Class.hpp"
 #include "General_Utilities.hpp"
 #include "Physical_Parameters.hpp"
+#include <algorithm>
 #include <iostream>
 
 // Event Class
@@ -78,6 +79,12 @@ double Event::NormVelocity()
 int Event::IsodetectionRing(int isodetection_rings)
 {
 	return 1.0 * acos(position.normalized().dot(vEarth.normalized())) / M_PI * isodetection_rings;
+}
+// Returns the SRDM ring index using the solar zenith angle
+int Event::SRDMRing(int rings, const Eigen::Vector3d& rSunHat)
+{
+	int ring = (int)(acos(position.normalized().dot(rSunHat.normalized())) / M_PI * rings);
+	return std::min(ring, rings - 1);
 }
 // Returns the weight of a velocity data point. Should only be used for events returned by Trajectory::DepthCrossing
 double Event::DataWeight(double speed_ratio)

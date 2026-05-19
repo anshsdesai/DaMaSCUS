@@ -8,7 +8,7 @@
 #include <vector>
 
 // Input Parameter from Config file
-extern std::string SimID, FormFactor, version, experiment;
+extern std::string SimID, FormFactor, version, experiment, HaloModel, SRDMFluxFile;
 extern double vcut;
 extern double mChi, sigma0, nJ2000, rhoDM;
 extern double Detector_Depth;
@@ -18,6 +18,7 @@ extern int Isodetection_Rings;
 extern int SimDate[3];
 extern int SimTime[3];
 extern Eigen::Vector3d vEarth;
+extern Eigen::Vector3d rSunHat;
 extern int SampleSize;
 
 // Read config file and define Input Parameters

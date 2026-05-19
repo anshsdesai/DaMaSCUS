@@ -11,5 +11,7 @@
 // Initial Condition Generator
 extern Event InitialCondition(std::mt19937& PRNG);
 extern Event InitialCondition(double t, Eigen::Vector3d& vearth, std::mt19937& PRNG, double R = 1.1 * rEarth);
+// SRDM beam initial condition: Sun-directed beam with SRDM speed sampling
+extern Event SRDMInitialCondition(std::mt19937& PRNG, const Eigen::Vector3d& rSunHat, double R = 1.1 * rEarth);
 
 #endif

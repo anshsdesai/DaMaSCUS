@@ -39,3 +39,27 @@ Event InitialCondition(double t, Eigen::Vector3d& vearth, std::mt19937& PRNG, do
 
 	return Event(t, IniPosi, IniVeli);
 }
+
+Event SRDMInitialCondition(std::mt19937& PRNG, const Eigen::Vector3d& rSunHat, double R)
+{
+	Eigen::Vector3d IniPosi, IniVeli;
+	// Speed from SRDM number-density CDF, direction along -rSunHat (Sun toward Earth)
+	double vnorm = SRDMSpeedSample(PRNG);
+	Eigen::Vector3d beamDir = -rSunHat.normalized();
+	IniVeli = vnorm * beamDir;
+	// Launch disk perpendicular to beam, upstream along +rSunHat
+	Eigen::Vector3d ez = -beamDir;
+	Eigen::Vector3d ex(0, ez[2] / sqrt(ez[1] * ez[1] + ez[2] * ez[2]), -ez[1] / sqrt(ez[1] * ez[1] + ez[2] * ez[2]));
+	Eigen::Vector3d ey = ez.cross(ex);
+	double phi		   = PhiSample(PRNG);
+	double xi		   = ProbabilitySample(PRNG);
+	IniPosi			   = R * ez + pow(xi, 1.0 / 2.0) * rEarth * (cos(phi) * ex + sin(phi) * ey);
+
+	if(acos(-IniPosi.normalized().dot(IniVeli.normalized())) > asin(rEarth / IniPosi.norm()))
+	{
+		cout << "Error in SRDMInitialCondition(): Send in particle misses the Earth." << endl;
+	}
+
+	double t = 0.0;
+	return Event(t, IniPosi, IniVeli);
+}

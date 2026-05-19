@@ -66,6 +66,8 @@ extern Eigen::Vector3d Gal2Equat(Eigen::Vector3d& v, double T = 0.0);
 // fractional days
 extern double FractionalDays(int date[3], int time[3]);
 extern double LASTinSeconds(double nJ2000, double longitude = 0);
+// Sun direction (Earth-to-Sun unit vector) in the galactic frame
+extern Eigen::Vector3d SunDirection(double n = 0.0);
 // Earth's Velocity in the galactic frame
 extern Eigen::Vector3d EarthVelocity(double n = 0.0);
 

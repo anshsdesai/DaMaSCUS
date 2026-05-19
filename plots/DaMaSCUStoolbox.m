@@ -96,7 +96,7 @@ ElementaryCharge=0.30282212;
 
 
 (* ::Input::Initialization:: *)
-v0=220 km/sec;
+v0=238 km/sec;
 vesc=544 km/sec;
 \[Rho]\[Chi]=0.3 GeV/cm^3;
 Nesc=\[Pi] v0^2 (Sqrt[\[Pi]]v0 Erf[vesc/v0]-2vesc Exp[-vesc^2/v0^2]);

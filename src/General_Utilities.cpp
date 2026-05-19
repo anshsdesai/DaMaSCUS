@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <algorithm>
+#include <exception>
 #include <iostream>
 #include <libconfig.h++>
 
@@ -11,6 +13,7 @@
 
 #include "IC_Generator.hpp"
 #include "Physical_Parameters.hpp"
+#include "SRDM_Flux.hpp"
 #include "Trajectory_Simulation.hpp"
 
 using namespace libconfig;
@@ -19,6 +22,8 @@ using namespace libconfig;
 string SimID	  = "default";
 string FormFactor = "default";
 string experiment = "default";
+string HaloModel  = "SHM";
+string SRDMFluxFile = "";
 string version	  = "v1.0";
 double mChi = 0, sigma0 = 0;
 double Detector_Depth							 = 0.0;
@@ -30,8 +35,9 @@ int Isodetection_Rings							 = 0;
 int SimDate[3]		   = {0, 0, 0};
 int SimTime[3]		   = {0, 0, 0};
 double nJ2000		   = FractionalDays(SimDate, SimTime);
-Eigen::Vector3d vEarth = EarthVelocity(nJ2000);
-double vcut			   = 0.0;
+Eigen::Vector3d vEarth  = EarthVelocity(nJ2000);
+Eigen::Vector3d rSunHat = SunDirection(nJ2000);
+double vcut			    = 0.0;
 int SampleSize		   = 0;
 
 // Read config file and define Input Parameters. Also calculate fractional days, earth velocity, cutoff velocity and set up the detector.
@@ -88,6 +94,37 @@ void Read_Config_File(const char* inputfile)
 		cerr << "Form factor option \"" << FormFactor << "\" is not a valid option." << endl;
 		exit(EXIT_FAILURE);
 	}
+	// Halo model
+	HaloModel = "SHM";
+	cfg.lookupValue("halomodel", HaloModel);
+	if(HaloModel != "SHM" && HaloModel != "SRDMBeam")
+	{
+		cerr << "Halo model option \"" << HaloModel << "\" is not a valid option." << endl;
+		exit(EXIT_FAILURE);
+	}
+	ClearSRDMFlux();
+	SRDMFluxFile = "";
+	if(HaloModel == "SRDMBeam")
+	{
+		try
+		{
+			SRDMFluxFile = cfg.lookup("srdm_flux_file").c_str();
+		}
+		catch(const SettingNotFoundException& nfex)
+		{
+			cerr << "No 'srdm_flux_file' setting in configuration file for halomodel = \"SRDMBeam\"." << endl;
+			exit(EXIT_FAILURE);
+		}
+		try
+		{
+			LoadSRDMFluxTable(SRDMFluxFile);
+		}
+		catch(const std::exception& ex)
+		{
+			cerr << "Error while loading SRDM flux input: " << ex.what() << endl;
+			exit(EXIT_FAILURE);
+		}
+	}
 	// Initial SampleSize
 	try
 	{
@@ -129,6 +166,15 @@ void Read_Config_File(const char* inputfile)
 	{
 		cerr << "No 'vcutoff' setting in configuration file." << endl;
 		exit(EXIT_FAILURE);
+	}
+	if(HaloModel == "SRDMBeam")
+	{
+		if(!GlobalSRDMFlux.loaded || GlobalSRDMFlux.min_speed_natural <= 0.0)
+		{
+			cerr << "SRDM flux table was not loaded correctly. Cannot derive SRDMBeam velocity cutoff." << endl;
+			exit(EXIT_FAILURE);
+		}
+		vcut = std::min(vcut, GlobalSRDMFlux.min_speed_natural);
 	}
 	// Mass
 	try
@@ -200,8 +246,9 @@ void Read_Config_File(const char* inputfile)
 	}
 	// Time and Detector
 	nJ2000 = FractionalDays(SimDate, SimTime);
-	// Earth Velocity
-	vEarth = EarthVelocity(nJ2000);
+	// Earth Velocity and Sun Direction
+	vEarth  = EarthVelocity(nJ2000);
+	rSunHat = SunDirection(nJ2000);
 }
 // Copy cfg file
 void Copy_Config_File(const char* inputfile)

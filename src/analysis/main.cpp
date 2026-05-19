@@ -1,8 +1,13 @@
 #include "mpi.h"
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <ctime>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -15,9 +20,262 @@
 #include "ER_LUX.hpp"
 #include "General_Utilities.hpp"
 #include "Physical_Parameters.hpp"
+#include "SRDM_Flux.hpp"
 
 using namespace std;
 using namespace std::chrono;
+
+namespace
+{
+struct SRDMSimStats
+{
+	unsigned long long transparent_pass_crossings = 0;
+	unsigned long long main_pass_tracks = 0;
+	unsigned long long main_pass_crossings = 0;
+};
+
+std::string JsonEscape(const std::string& input)
+{
+	std::ostringstream out;
+	for(std::size_t i = 0; i < input.size(); i++)
+	{
+		const char c = input[i];
+		if(c == '\\')
+			out << "\\\\";
+		else if(c == '"')
+			out << "\\\"";
+		else if(c == '\n')
+			out << "\\n";
+		else if(c == '\r')
+			out << "\\r";
+		else if(c == '\t')
+			out << "\\t";
+		else
+			out << c;
+	}
+	return out.str();
+}
+
+std::string UTCTimestamp()
+{
+	const std::time_t now = std::time(NULL);
+	std::tm tm_utc		   = *std::gmtime(&now);
+	char buffer[32];
+	std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+	return std::string(buffer);
+}
+
+SRDMSimStats ReadSRDMStats(const std::string& path)
+{
+	SRDMSimStats stats;
+	std::ifstream in(path.c_str());
+	if(!in.is_open())
+		return stats;
+	std::string key;
+	unsigned long long value = 0;
+	while(in >> key >> value)
+	{
+		if(key == "transparent_pass_crossings")
+			stats.transparent_pass_crossings = value;
+		else if(key == "main_pass_tracks")
+			stats.main_pass_tracks = value;
+		else if(key == "main_pass_crossings")
+			stats.main_pass_crossings = value;
+	}
+	return stats;
+}
+
+int AnalyzeSRDMBeam(int myRank, int numprocs, const std::vector<int>& iList)
+{
+	high_resolution_clock::time_point tStart, tEnd;
+	if(myRank == 0)
+	{
+		tStart = high_resolution_clock::now();
+		std::chrono::time_point<std::chrono::system_clock> start = std::chrono::system_clock::now();
+		std::time_t start_time = std::chrono::system_clock::to_time_t(start);
+		cout << "\n##############################" << endl
+			 << "DaMaSCUS" << version << " - SRDM Flux Analysis" << endl
+			 << endl
+			 << "Starting Time:\t" << std::ctime(&start_time)
+			 << "Simulation ID:\t" << SimID << endl
+			 << endl;
+	}
+
+	std::string outDir = "../results/" + SimID + "_srdm_flux";
+	if(myRank == 0)
+	{
+		mode_t nMode = 0733;
+		int nError = 0;
+#if defined(_WIN32)
+		nError = _mkdir(outDir.c_str());
+#else
+		nError = mkdir(outDir.c_str(), nMode);
+#endif
+		if(nError != 0)
+			cout << "SRDM output folder exists, existing data may be overwritten." << endl;
+	}
+	MPI_Barrier(MPI_COMM_WORLD);
+
+	std::vector<double> nEffRing(Isodetection_Rings, 0.0);
+	if(myRank == 0)
+	{
+		std::ifstream rhoIn(("../data/" + SimID + ".rho").c_str());
+		if(rhoIn.is_open())
+		{
+			for(int i = 0; i < Isodetection_Rings; i++)
+			{
+				double theta = 0.0;
+				double rhoGeVcm3 = 0.0;
+				double rhoErr = 0.0;
+				rhoIn >> theta >> rhoGeVcm3 >> rhoErr;
+				nEffRing[i] = rhoGeVcm3 / (mChi / GeV);
+			}
+		}
+		else
+		{
+			cerr << "Unable to read density file ../data/" << SimID << ".rho for SRDM analysis." << endl;
+			MPI_Abort(MPI_COMM_WORLD, 2);
+		}
+	}
+	MPI_Bcast(&nEffRing.front(), Isodetection_Rings, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+
+	const std::vector<double>& vGrid = GlobalSRDMFlux.speed_kms;
+	const int nGrid = static_cast<int>(vGrid.size());
+	std::vector<double> yGrid(nGrid, 0.0);
+	for(int i = 0; i < nGrid; i++)
+		yGrid[i] = std::log(vGrid[i]);
+	std::vector<double> yRight(nGrid, 0.0);
+	std::vector<double> yWidth(nGrid, 0.0);
+	for(int i = 0; i < nGrid; i++)
+	{
+		double left = (i == 0) ? yGrid.front() : 0.5 * (yGrid[i - 1] + yGrid[i]);
+		double right = (i == nGrid - 1) ? yGrid.back() : 0.5 * (yGrid[i] + yGrid[i + 1]);
+		yRight[i]	 = right;
+		yWidth[i]	 = right - left;
+		if(yWidth[i] <= 0.0)
+			yWidth[i] = 1.0;
+	}
+
+	std::vector<double> localEffectiveSamples(Isodetection_Rings, 0.0);
+	for(int ring = iList[myRank]; ring < iList[myRank + 1]; ring++)
+	{
+		MPI_File VelocityFile, WeightFile;
+		MPI_Status status;
+		std::string VelocityFilename = "../data/" + SimID + "_data/velocity." + std::to_string(ring);
+		std::string WeightFilename = "../data/" + SimID + "_data/weights." + std::to_string(ring);
+		int rc = MPI_File_open(MPI_COMM_SELF, const_cast<char*>(VelocityFilename.c_str()), MPI_MODE_RDONLY, MPI_INFO_NULL, &VelocityFile);
+		if(rc)
+			cout << "Unable to read file " << VelocityFilename << "." << endl;
+		rc = MPI_File_open(MPI_COMM_SELF, const_cast<char*>(WeightFilename.c_str()), MPI_MODE_RDONLY, MPI_INFO_NULL, &WeightFile);
+		if(rc)
+			cout << "Unable to read file " << WeightFilename << "." << endl;
+
+		std::vector<double> binWeights(nGrid, 0.0);
+		double sumWeights = 0.0;
+		double sumWeightsSq = 0.0;
+		for(int j = 0; j < SampleSize; j++)
+		{
+			Eigen::Vector3d v;
+			double weight = 0.0;
+			MPI_File_read(VelocityFile, v.data(), v.size(), MPI_DOUBLE, &status);
+			MPI_File_read(WeightFile, &weight, 1, MPI_DOUBLE, &status);
+
+			double speed_kms = InUnits(v.norm(), km / sec);
+			sumWeights += weight;
+			sumWeightsSq += weight * weight;
+			int bin = 0;
+			if(speed_kms > 0.0)
+			{
+				double y = std::log(speed_kms);
+				bin = static_cast<int>(std::upper_bound(yRight.begin(), yRight.end(), y) - yRight.begin());
+				if(bin < 0)
+					bin = 0;
+				if(bin >= nGrid)
+					bin = nGrid - 1;
+			}
+			binWeights[bin] += weight;
+		}
+		if(sumWeightsSq > 0.0)
+			localEffectiveSamples[ring] = sumWeights * sumWeights / sumWeightsSq;
+
+		std::ofstream out((outDir + "/Differential_SRDM_Flux_theta_" + std::to_string(ring) + ".txt").c_str());
+		out << std::setprecision(12);
+		for(int k = 0; k < nGrid; k++)
+		{
+			double logDensity = 0.0;
+			if(sumWeights > 0.0 && yWidth[k] > 0.0)
+				logDensity = binWeights[k] / (sumWeights * yWidth[k]);
+			double flux = nEffRing[ring] * 1.0e5 * logDensity;
+			if(!std::isfinite(flux) || flux < 0.0)
+				flux = 0.0;
+			out << vGrid[k] << "\t" << flux << endl;
+		}
+		out.close();
+
+		MPI_File_close(&VelocityFile);
+		MPI_File_close(&WeightFile);
+	}
+
+	std::vector<double> globalEffectiveSamples(Isodetection_Rings, 0.0);
+	MPI_Reduce(&localEffectiveSamples.front(), &globalEffectiveSamples.front(), Isodetection_Rings, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+
+	if(myRank == 0)
+	{
+		SRDMSimStats stats = ReadSRDMStats("../data/" + SimID + ".srdm_stats");
+		std::ofstream meta((outDir + "/metadata.json").c_str());
+		meta << std::setprecision(12);
+		meta << "{\n";
+		meta << "  \"flux_type\": \"post_earth_detector\",\n";
+		meta << "  \"input_flux_file\": \"" << JsonEscape(SRDMFluxFile) << "\",\n";
+		meta << "  \"input_total_flux_cm2_s\": " << GlobalSRDMFlux.total_flux << ",\n";
+		meta << "  \"n_eff_input_cm3\": " << GlobalSRDMFlux.n_eff << ",\n";
+		meta << "  \"ring_count\": " << Isodetection_Rings << ",\n";
+		meta << "  \"angle_convention\": \"0=overhead, 90=horizon, 180=nadir\",\n";
+		meta << "  \"angle_to_ring_mapping\": \"floor(angle_deg / 180.0 * ring_count), clamped to ring_count - 1\",\n";
+		meta << "  \"m_chi_MeV\": " << (mChi / MeV) << ",\n";
+		meta << "  \"sigma_p_cm2\": " << (sigma0 / (cm * cm)) << ",\n";
+		meta << "  \"sigma_e_cm2\": null,\n";
+		meta << "  \"form_factor\": \"" << JsonEscape(FormFactor) << "\",\n";
+		meta << "  \"detector_depth_m\": " << InUnits(Detector_Depth, meter) << ",\n";
+		meta << "  \"site_label\": \"" << JsonEscape(experiment) << "\",\n";
+		meta << "  \"date\": [" << SimDate[0] << ", " << SimDate[1] << ", " << SimDate[2] << "],\n";
+		meta << "  \"time\": [" << SimTime[0] << ", " << SimTime[1] << ", " << SimTime[2] << "],\n";
+		meta << "  \"sample_size_initial\": " << Global_SampleSize_Initial << ",\n";
+		meta << "  \"sample_size_velocity\": " << Global_SampleSize_Velocity << ",\n";
+		meta << "  \"transparent_pass_crossings\": " << stats.transparent_pass_crossings << ",\n";
+		meta << "  \"main_pass_tracks\": " << stats.main_pass_tracks << ",\n";
+		meta << "  \"main_pass_crossings\": " << stats.main_pass_crossings << ",\n";
+		meta << "  \"per_ring_effective_sample_size\": [";
+		for(int i = 0; i < Isodetection_Rings; i++)
+		{
+			if(i != 0)
+				meta << ", ";
+			meta << globalEffectiveSamples[i];
+		}
+		meta << "],\n";
+		meta << "  \"velocity_grid_kms\": [";
+		for(int i = 0; i < nGrid; i++)
+		{
+			if(i != 0)
+				meta << ", ";
+			meta << vGrid[i];
+		}
+		meta << "],\n";
+		meta << "  \"generation_timestamp\": \"" << UTCTimestamp() << "\"\n";
+		meta << "}\n";
+		meta.close();
+	}
+	MPI_Barrier(MPI_COMM_WORLD);
+	if(myRank == 0)
+	{
+		cout << "SRDM flux analysis complete." << endl;
+		tEnd = high_resolution_clock::now();
+		double durationTotal = 1e-6 * duration_cast<microseconds>(tEnd - tStart).count();
+		LogFile_Analysis(durationTotal, numprocs);
+	}
+	return 0;
+}
+}	 // namespace
 
 int main(int argc, char* argv[])
 {
@@ -51,6 +309,12 @@ int main(int argc, char* argv[])
 	if(myRank == 0 && numprocs > Isodetection_Rings)
 	{
 		cout << "Warning: More MPI processes than isodetection rings. " << numprocs - Isodetection_Rings << " have nothing to do." << endl;
+	}
+	if(HaloModel == "SRDMBeam")
+	{
+		int rc = AnalyzeSRDMBeam(myRank, numprocs, iList);
+		MPI_Finalize();
+		return rc;
 	}
 
 	// Create folder for histograms DaMaSCUS/results/SimID_histograms

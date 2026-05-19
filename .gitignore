@@ -20,10 +20,24 @@ results/*
 # Ignore build files
 *.o
 
+# Ignore Python cache files
+__pycache__/
+*.py[cod]
+
 # Ignore codecove files
 *.gcov
 *.gcda
 *.gcno
 
+.srdm_daily_mod_plan/
 
+# Ignore generated SRDM export/output products
+outputs/
 
+*.ipynb
+
+# Ignore local test binaries
+tests/test_step3
+*.md
+tests
+DaMaSCUS_helper.py

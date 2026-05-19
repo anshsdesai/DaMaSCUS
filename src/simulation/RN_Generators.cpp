@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "Physical_Parameters.hpp"
+#include "SRDM_Flux.hpp"
 
 // Random Number Generation:
 //  Real random number which is used as a seed for the PRNG:
@@ -47,6 +48,11 @@ double MaxwellSample(std::mt19937& PRNG)
 		}
 	}
 	return x;
+}
+
+double SRDMSpeedSample(std::mt19937& PRNG)
+{
+	return SampleSRDMSpeed(PRNG);
 }
 
 // Random Angles
