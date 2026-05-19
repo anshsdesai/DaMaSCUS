@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A GPU refactor of DaMaSCUS — what it would look like</title>
+<style>
+  :root {
+    --bg:        #f6f2ea;
+    --panel:     #fbf8f1;
+    --ink:       #1c1a17;
+    --ink-soft:  #4a463f;
+    --rule:      #c8bfae;
+    --accent:    #a4441f;   /* burnt-sienna */
+    --accent-2:  #2b5d6a;   /* slate-teal   */
+    --gpu:       #2b5d6a;
+    --cpu:       #a4441f;
+    --warn:      #8c5a00;
+    --code-bg:   #efe9da;
+  }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font: 16.5px/1.65 "Charter", "Iowan Old Style", "Georgia", serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 64px 48px 120px;
+  }
+  header {
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 28px;
+    margin-bottom: 40px;
+  }
+  .eyebrow {
+    font: 600 11.5px/1 "Inter", "SF Pro Text", system-ui, sans-serif;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 14px;
+  }
+  h1 {
+    font: 600 38px/1.15 "Charter", "Iowan Old Style", "Georgia", serif;
+    margin: 0 0 14px;
+    letter-spacing: -0.01em;
+  }
+  h1 .sub {
+    display: block;
+    font-weight: 400;
+    font-style: italic;
+    color: var(--ink-soft);
+    font-size: 22px;
+    margin-top: 6px;
+  }
+  .meta {
+    font: 13px/1.4 "Inter", system-ui, sans-serif;
+    color: var(--ink-soft);
+  }
+  h2 {
+    font: 600 24px/1.25 "Charter", "Iowan Old Style", serif;
+    margin: 56px 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rule);
+  }
+  h2 .num {
+    color: var(--accent);
+    font-weight: 600;
+    margin-right: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  h3 {
+    font: 600 17px/1.3 "Inter", system-ui, sans-serif;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-soft);
+    margin: 32px 0 10px;
+  }
+  p { margin: 0 0 14px; }
+  strong { color: var(--ink); }
+  em { color: var(--ink-soft); }
+  a { color: var(--accent); }
+  code, pre, kbd {
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 0.88em;
+  }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+  pre {
+    background: var(--code-bg);
+    border-left: 3px solid var(--accent-2);
+    padding: 14px 18px;
+    overflow-x: auto;
+    line-height: 1.5;
+    font-size: 13px;
+    margin: 18px 0;
+  }
+  pre code { background: none; padding: 0; }
+
+  /* Margin-note primer for novice-friendly definitions */
+  .define {
+    display: inline-block;
+    border-bottom: 1px dotted var(--accent);
+    cursor: help;
+  }
+  aside.note {
+    background: var(--panel);
+    border-left: 3px solid var(--accent);
+    padding: 14px 18px;
+    margin: 22px 0;
+    font-size: 14.5px;
+    color: var(--ink-soft);
+  }
+  aside.note .label {
+    font: 600 11px/1 "Inter", system-ui, sans-serif;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-right: 10px;
+  }
+  aside.pullquote {
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    padding: 18px 0;
+    margin: 28px 0;
+    font: italic 22px/1.4 "Charter", serif;
+    color: var(--ink);
+    text-align: center;
+  }
+
+  /* Two-column comparison table (pros / cons) */
+  table.compare {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 18px 0 24px;
+    font-size: 14.5px;
+  }
+  table.compare th {
+    text-align: left;
+    font: 600 12px/1 "Inter", system-ui, sans-serif;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    padding: 10px 12px;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  table.compare th.pro { color: var(--accent-2); }
+  table.compare th.con { color: var(--accent); }
+  table.compare td {
+    vertical-align: top;
+    padding: 12px 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.compare td.pro { border-right: 1px solid var(--rule); }
+  table.compare .h { font-weight: 600; color: var(--ink); display: block; margin-bottom: 3px; }
+
+  table.matrix {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 18px 0 24px;
+    font-size: 14px;
+  }
+  table.matrix th {
+    text-align: left;
+    font: 600 11px/1.2 "Inter", system-ui, sans-serif;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    padding: 9px 10px;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  table.matrix td {
+    vertical-align: top;
+    padding: 10px 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.matrix td:first-child { font-weight: 600; color: var(--ink); }
+
+  /* Figures */
+  figure {
+    margin: 28px 0;
+    padding: 20px 22px 14px;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+  }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption {
+    font: 13.5px/1.5 "Inter", system-ui, sans-serif;
+    color: var(--ink-soft);
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--rule);
+  }
+  figcaption .figlabel {
+    color: var(--accent);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    margin-right: 8px;
+  }
+
+  ul, ol { padding-left: 22px; }
+  li { margin: 5px 0; }
+
+  /* TOC */
+  nav.toc {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    padding: 18px 22px;
+    margin-bottom: 40px;
+    font: 14px/1.6 "Inter", system-ui, sans-serif;
+    columns: 2;
+    column-gap: 28px;
+  }
+  nav.toc a { color: var(--ink); text-decoration: none; }
+  nav.toc a:hover { color: var(--accent); }
+  nav.toc .num { color: var(--accent); margin-right: 6px; }
+
+  .footer {
+    margin-top: 80px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+    font: 12.5px/1.5 "Inter", system-ui, sans-serif;
+    color: var(--ink-soft);
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="eyebrow">Working notes · GPU port feasibility</div>
+  <h1>
+    Moving DaMaSCUS onto a GPU
+    <span class="sub">What such a refactor would add, what it would take away, and the parts that genuinely matter.</span>
+  </h1>
+  <div class="meta">Working directory: <code>/Users/ansh/Local/SENSEI/DaMaSCUS</code> · branch: <code>chargescreening</code> · current parallelism: OpenMPI across CPU processes</div>
+</header>
+
+<nav class="toc">
+  <a href="#primer"><span class="num">1</span>A CPU-vs-GPU primer</a><br>
+  <a href="#where"><span class="num">2</span>Where DaMaSCUS spends its time</a><br>
+  <a href="#mapping"><span class="num">3</span>The natural mapping: one trajectory per thread</a><br>
+  <a href="#divergence"><span class="num">4</span>The central obstacle: thread divergence</a><br>
+  <a href="#architectures"><span class="num">5</span>Two architectural designs</a><br>
+  <a href="#refactor"><span class="num">6</span>What concretely changes in the code</a><br>
+  <a href="#review"><span class="num">7</span>Code-review corrections</a><br>
+  <a href="#pros-cons"><span class="num">8</span>What you gain &amp; what you give up</a><br>
+  <a href="#study"><span class="num">9</span>How to decide if it is worth it</a><br>
+  <a href="#plan"><span class="num">10</span>A pragmatic implementation plan</a><br>
+  <a href="#bottom"><span class="num">11</span>Bottom line</a>
+</nav>
+
+<p>
+DaMaSCUS is a Monte Carlo simulator. It launches dark-matter particles toward the Earth, traces each one through the <span class="define" title="Preliminary Reference Earth Model — 10 spherical layers, each with a polynomial density profile.">PREM layers</span>, and records where and how fast each one crosses a detection sphere at some depth. The code is in C++ and is already parallelized — but the parallelism is across <em>MPI processes on CPUs</em>, with each process running its own batch of particles to completion. The natural next question is whether the same workload would run better on a GPU. The answer is "yes, with caveats" — and the caveats are the interesting part.
+</p>
+
+<p>
+This note walks through what the refactor would look like, in roughly the order you would encounter the decisions. I have written it assuming you have not yet built anything in CUDA or HIP. Wherever a term is GPU-specific, the first occurrence is marked with a dotted underline — hover for a one-line definition.
+</p>
+
+<aside class="note"><span class="label">Review update</span>
+After checking the note against the current source, the main conclusion still holds: DaMaSCUS has the right outer shape for GPU acceleration, but the hard part is not just moving the loop to CUDA. The hard part is preserving the per-ring sampling semantics, removing per-trajectory dynamic storage, and making the form-factor path stateless enough to run thousands of trajectories at once.
+</aside>
+
+<aside class="note"><span class="label">Branch context</span>
+This document was originally written against <code>master</code>. The code has since moved to the <code>chargescreening</code> branch, which adds two new form factors (<code>ChargeScreening</code>, <code>LightMediator</code>), refactors <code>Scatter()</code> into a generic kinematics path plus a per-form-factor <code>Sample_Scattering_Angle()</code>, adds an SRDM beam halo model with a tabulated flux, and reformats every source file. None of this changes the shape of the GPU plan, but three specific implications are folded into the sections below:
+<ol style="margin-top:8px;margin-bottom:0">
+<li>The <code>Update_PREM</code> mutation issue now affects <em>three</em> form factors, not one. The correctness hinge is more important, not less.</li>
+<li><code>ChargeScreening</code> samples its angle via <code>Find_Root</code> with a <code>std::function</code> closure — this needs replacing with typed bisection before any kernel can run it.</li>
+<li>The new <code>Sample_Scattering_Angle</code> factoring is actually a win for the port: the kinematics tail is now uniform across form factors, so only the small angle-sampling branch needs specialisation on the device.</li>
+</ol>
+</aside>
+
+<!-- ============================================================ -->
+<h2 id="primer"><span class="num">1</span>A CPU-vs-GPU primer</h2>
+
+<p>
+The mental model that matters: a CPU is a small number of large, smart cores; a GPU is a very large number of small, simple cores. A modern desktop CPU has roughly 8–32 cores, each of which can speculate, branch, prefetch, reorder, and generally do clever things to make a single sequential thread go fast. A modern GPU (say, an NVIDIA H100) has on the order of 16,000 arithmetic units, each of which is comparatively dumb — but they all execute in lockstep groups, and there are vastly more of them.
+</p>
+
+<figure>
+<svg viewBox="0 0 880 240" xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif">
+  <!-- CPU side -->
+  <text x="20" y="28" font-size="14" font-weight="600" fill="#a4441f">CPU — few big cores</text>
+  <text x="20" y="46" font-size="11" fill="#4a463f">8 cores, each can run a complex sequential program</text>
+  <g transform="translate(20,60)">
+    <!-- 8 large CPU cores in 2x4 -->
+    <g fill="#a4441f">
+      <rect x="0"   y="0" width="80" height="60" rx="4"/>
+      <rect x="90"  y="0" width="80" height="60" rx="4"/>
+      <rect x="180" y="0" width="80" height="60" rx="4"/>
+      <rect x="270" y="0" width="80" height="60" rx="4"/>
+      <rect x="0"   y="70" width="80" height="60" rx="4"/>
+      <rect x="90"  y="70" width="80" height="60" rx="4"/>
+      <rect x="180" y="70" width="80" height="60" rx="4"/>
+      <rect x="270" y="70" width="80" height="60" rx="4"/>
+    </g>
+    <g fill="#fbf8f1" font-size="11" text-anchor="middle">
+      <text x="40"  y="35">core</text><text x="130" y="35">core</text><text x="220" y="35">core</text><text x="310" y="35">core</text>
+      <text x="40" y="105">core</text><text x="130" y="105">core</text><text x="220" y="105">core</text><text x="310" y="105">core</text>
+    </g>
+  </g>
+  <text x="20" y="200" font-size="11" fill="#4a463f">Per-core: branch predictor, big cache, out-of-order. Cheap to do "if/else" on different data.</text>
+
+  <!-- GPU side -->
+  <text x="490" y="28" font-size="14" font-weight="600" fill="#2b5d6a">GPU — thousands of tiny lanes</text>
+  <text x="490" y="46" font-size="11" fill="#4a463f">Lanes grouped in &quot;warps&quot; of 32 that all execute the same instruction at the same time</text>
+  <g transform="translate(490,60)">
+    <!-- Show ~8 warps of 32 lanes; render as 8 rows x 32 cols of tiny squares -->
+    <g fill="#2b5d6a">
+      <!-- generate 8 rows -->
+      <g>
+        <!-- row helper: each cell 10x10 with 1px gap -->
+      </g>
+    </g>
+    <!-- Inline the 8x32 grid -->
+    <g fill="#2b5d6a">
+      <!-- row 0 --><g transform="translate(0,0)">
+        <rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/>
+      </g>
+      <use href="#warpRow" x="0" y="0"/>
+    </g>
+    <!-- We'll instead just stack 8 visually identical rows by translation -->
+    <g fill="#2b5d6a">
+      <g transform="translate(0,15)">
+        <rect x="0" y="0" width="350" height="10" fill="none"/>
+        <!-- 32 cells -->
+        <g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g>
+      </g>
+      <g transform="translate(0,30)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,45)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,60)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,75)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,90)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,105)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+      <g transform="translate(0,120)"><g><rect x="0" y="0" width="10" height="10"/><rect x="11" y="0" width="10" height="10"/><rect x="22" y="0" width="10" height="10"/><rect x="33" y="0" width="10" height="10"/><rect x="44" y="0" width="10" height="10"/><rect x="55" y="0" width="10" height="10"/><rect x="66" y="0" width="10" height="10"/><rect x="77" y="0" width="10" height="10"/><rect x="88" y="0" width="10" height="10"/><rect x="99" y="0" width="10" height="10"/><rect x="110" y="0" width="10" height="10"/><rect x="121" y="0" width="10" height="10"/><rect x="132" y="0" width="10" height="10"/><rect x="143" y="0" width="10" height="10"/><rect x="154" y="0" width="10" height="10"/><rect x="165" y="0" width="10" height="10"/><rect x="176" y="0" width="10" height="10"/><rect x="187" y="0" width="10" height="10"/><rect x="198" y="0" width="10" height="10"/><rect x="209" y="0" width="10" height="10"/><rect x="220" y="0" width="10" height="10"/><rect x="231" y="0" width="10" height="10"/><rect x="242" y="0" width="10" height="10"/><rect x="253" y="0" width="10" height="10"/><rect x="264" y="0" width="10" height="10"/><rect x="275" y="0" width="10" height="10"/><rect x="286" y="0" width="10" height="10"/><rect x="297" y="0" width="10" height="10"/><rect x="308" y="0" width="10" height="10"/><rect x="319" y="0" width="10" height="10"/><rect x="330" y="0" width="10" height="10"/><rect x="341" y="0" width="10" height="10"/></g></g>
+    </g>
+    <text x="360" y="20" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="35" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="50" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="65" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="80" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="95" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="110" font-size="10" fill="#4a463f">warp</text>
+    <text x="360" y="125" font-size="10" fill="#4a463f">warp</text>
+  </g>
+  <text x="490" y="200" font-size="11" fill="#4a463f">Per lane: almost no individual cleverness. Cheap to do the SAME work on different data.</text>
+</svg>
+<figcaption><span class="figlabel">Figure 1.</span> The shape mismatch in one picture. A CPU bets on a few clever cores; a GPU bets on thousands of obedient ones, organized into lockstep groups of 32. The lockstep grouping — the <em>warp</em> — is the unit that makes or breaks GPU performance.</figcaption>
+</figure>
+
+<p>
+A few terms you will keep meeting:
+</p>
+<ul>
+  <li><strong><span class="define" title="A function written in CUDA/HIP/SYCL that runs on the GPU. You launch it from the CPU, specifying how many threads should run it.">Kernel</span></strong> — the function the GPU runs. You launch one from the CPU and say "run this 1,000,000 times in parallel."</li>
+  <li><strong><span class="define" title="A group of 32 lanes that share one instruction pointer on NVIDIA hardware. AMD calls it a 'wavefront' of 64 lanes. Either way: lockstep group.">Warp</span></strong> — a hardware-fixed bundle of 32 lanes that share a single instruction pointer. If one lane needs to take an <code>if</code> branch the others don't, the warp serializes both branches. This is called <em>thread divergence</em> and it is the central design constraint of GPU programming.</li>
+  <li><strong><span class="define" title="Memory physically attached to the GPU. Roughly 50× faster than crossing the PCIe bus to CPU RAM, but distinct from it.">Device memory</span></strong> — the GPU's own RAM, separate from your machine's main RAM. Moving data between them is slow; you want to do it as rarely as possible.</li>
+  <li><strong><span class="define" title="A small read-only memory area cached aggressively. Perfect for tables of physical constants every thread reads.">Constant memory</span></strong> — a small read-only region that is broadcast cheaply to all threads in a warp. Ideal for things like the PREM coefficient tables.</li>
+</ul>
+
+<aside class="note"><span class="label">Key idea</span>
+A GPU does not make a single thread fast. It makes <em>doing one thing to a million pieces of data</em> fast. Anything where the threads have to make different decisions on different timescales is a tax.
+</aside>
+
+<!-- ============================================================ -->
+<h2 id="where"><span class="num">2</span>Where DaMaSCUS actually spends its time</h2>
+
+<p>
+The hot loop is entirely inside <code>src/simulation/main.cpp:264</code> — a <code>while</code> that keeps sampling trajectories until the per-process velocity-data quota is met. For each trajectory it calls <code>ParticleTrack(...)</code> (<code>Trajectory_Simulation.cpp:100</code>), which is the simulation kernel. Inside that, the work is:
+</p>
+
+<ol>
+  <li><strong>Sample initial conditions</strong> — for the standard halo, a Maxwellian speed (rejection sampling), two random angles, a position in the disk; for <code>HaloModel=="SRDMBeam"</code>, a tabulated-CDF speed plus a fixed beam direction (<code>IC_Generator.cpp:43</code>). Cheap in either case.</li>
+  <li><strong>Find Earth entry</strong> — closed-form quadratic. Cheap.</li>
+  <li><strong>The scattering loop</strong> (the expensive part). While the particle is inside the Earth:
+    <ul>
+      <li><code>FreePathVector(...)</code> samples how far it travels before its next scatter. This walks PREM layers one by one, integrating the scattering exponent, and runs <strong>Newton's method</strong> to invert it inside the layer where the scatter happens (<code>PREM.cpp:306</code>).</li>
+      <li><code>ScatterNucleus(...)</code> picks which element it scatters on (linear roulette over 9 or 14 elements).</li>
+      <li><code>Scatter(...)</code> rotates the velocity by an angle drawn from <code>Sample_Scattering_Angle(...)</code> (<code>Trajectory_Simulation.cpp:14</code>). The angle CDF is uniform for <code>None</code>, a closed-form inversion for <code>HelmApproximation</code> and <code>LightMediator</code>, and a <em>numerical root</em> via <code>Find_Root</code> for <code>ChargeScreening</code>. The kinematics that follow are now common across all four form factors.</li>
+      <li>Check whether the new velocity is below <code>vcut</code>; if so, terminate.</li>
+    </ul>
+  </li>
+  <li><strong>Record depth crossings</strong> — after the trajectory is built, <code>Trajectory::DepthCrossing(d)</code> walks the event list and solves a quadratic between each pair of points (<code>Trajectory_Class.cpp</code>).</li>
+</ol>
+
+<p>
+The crucial property: <strong>the number of iterations of the scattering loop is not known in advance and varies enormously between trajectories</strong>. At low cross-section, most particles fly through the Earth with zero or one scatter. At the high cross-section / low-mass corner of parameter space — exactly the regime the recent "speed-ratio / traffic-jam" fix in <code>commit 14be690</code> was about — a single particle can scatter hundreds or thousands of times before being thermalized below <code>vcut</code>. <em>This is the dominant fact for any GPU port.</em>
+</p>
+
+<!-- ============================================================ -->
+<h2 id="mapping"><span class="num">3</span>The natural mapping: one trajectory per thread</h2>
+
+<p>
+The structure of DaMaSCUS is what GPU folks call <em>embarrassingly parallel</em>: trajectories do not talk to each other. Two particles propagating through Earth are independent random draws from the same distribution. So the obvious mapping is "one GPU thread = one trajectory," scaled out to as many threads as the GPU will hold.
+</p>
+
+<figure>
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif">
+  <!-- Top: current MPI scheme -->
+  <text x="20" y="22" font-size="14" font-weight="600" fill="#a4441f">Today — OpenMPI: N processes, each runs its trajectories sequentially</text>
+  <g transform="translate(20,40)">
+    <!-- 4 process rows -->
+    <g>
+      <text x="0" y="14" font-size="11" fill="#4a463f">proc 0</text>
+      <rect x="50"  y="3" width="60" height="14" fill="#a4441f"/>
+      <rect x="115" y="3" width="40" height="14" fill="#a4441f"/>
+      <rect x="160" y="3" width="80" height="14" fill="#a4441f"/>
+      <rect x="245" y="3" width="50" height="14" fill="#a4441f"/>
+      <rect x="300" y="3" width="100" height="14" fill="#a4441f"/>
+      <rect x="405" y="3" width="35" height="14" fill="#a4441f"/>
+      <rect x="445" y="3" width="60" height="14" fill="#a4441f"/>
+    </g>
+    <g transform="translate(0,24)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">proc 1</text>
+      <rect x="50"  y="3" width="40" height="14" fill="#a4441f"/>
+      <rect x="95"  y="3" width="120" height="14" fill="#a4441f"/>
+      <rect x="220" y="3" width="50" height="14" fill="#a4441f"/>
+      <rect x="275" y="3" width="60" height="14" fill="#a4441f"/>
+      <rect x="340" y="3" width="40" height="14" fill="#a4441f"/>
+      <rect x="385" y="3" width="80" height="14" fill="#a4441f"/>
+    </g>
+    <g transform="translate(0,48)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">proc 2</text>
+      <rect x="50"  y="3" width="70" height="14" fill="#a4441f"/>
+      <rect x="125" y="3" width="50" height="14" fill="#a4441f"/>
+      <rect x="180" y="3" width="60" height="14" fill="#a4441f"/>
+      <rect x="245" y="3" width="40" height="14" fill="#a4441f"/>
+      <rect x="290" y="3" width="90" height="14" fill="#a4441f"/>
+      <rect x="385" y="3" width="50" height="14" fill="#a4441f"/>
+    </g>
+    <g transform="translate(0,72)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">proc 3</text>
+      <rect x="50"  y="3" width="55" height="14" fill="#a4441f"/>
+      <rect x="110" y="3" width="50" height="14" fill="#a4441f"/>
+      <rect x="165" y="3" width="100" height="14" fill="#a4441f"/>
+      <rect x="270" y="3" width="40" height="14" fill="#a4441f"/>
+      <rect x="315" y="3" width="60" height="14" fill="#a4441f"/>
+      <rect x="380" y="3" width="80" height="14" fill="#a4441f"/>
+    </g>
+  </g>
+  <text x="520" y="65" font-size="11" fill="#4a463f">each block = one trajectory</text>
+  <text x="520" y="80" font-size="11" fill="#4a463f">width = wall-clock cost</text>
+  <text x="520" y="95" font-size="11" fill="#4a463f">~8–32 processes typical</text>
+
+  <!-- Bottom: GPU scheme -->
+  <text x="20" y="172" font-size="14" font-weight="600" fill="#2b5d6a">GPU — 100k+ threads, each runs one trajectory at a time</text>
+  <g transform="translate(20,190)">
+    <!-- Just illustrate density: 4 rows of warp-like bands -->
+    <g>
+      <text x="0" y="14" font-size="11" fill="#4a463f">warp 0</text>
+      <!-- 32 narrow trajectories -->
+      <g fill="#2b5d6a">
+        <rect x="50" y="3" width="18" height="14"/><rect x="69" y="3" width="10" height="14"/><rect x="80" y="3" width="25" height="14"/><rect x="106" y="3" width="14" height="14"/><rect x="121" y="3" width="22" height="14"/><rect x="144" y="3" width="9" height="14"/><rect x="154" y="3" width="30" height="14"/><rect x="185" y="3" width="12" height="14"/><rect x="198" y="3" width="20" height="14"/><rect x="219" y="3" width="11" height="14"/><rect x="231" y="3" width="26" height="14"/><rect x="258" y="3" width="13" height="14"/><rect x="272" y="3" width="18" height="14"/><rect x="291" y="3" width="22" height="14"/><rect x="314" y="3" width="9" height="14"/><rect x="324" y="3" width="20" height="14"/><rect x="345" y="3" width="14" height="14"/><rect x="360" y="3" width="28" height="14"/><rect x="389" y="3" width="11" height="14"/><rect x="401" y="3" width="22" height="14"/><rect x="424" y="3" width="13" height="14"/><rect x="438" y="3" width="18" height="14"/><rect x="457" y="3" width="22" height="14"/><rect x="480" y="3" width="9" height="14"/><rect x="490" y="3" width="20" height="14"/><rect x="511" y="3" width="14" height="14"/><rect x="526" y="3" width="28" height="14"/><rect x="555" y="3" width="11" height="14"/><rect x="567" y="3" width="22" height="14"/><rect x="590" y="3" width="13" height="14"/><rect x="604" y="3" width="18" height="14"/><rect x="623" y="3" width="22" height="14"/>
+      </g>
+    </g>
+    <g transform="translate(0,22)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">warp 1</text>
+      <g fill="#2b5d6a">
+        <rect x="50" y="3" width="12" height="14"/><rect x="63" y="3" width="22" height="14"/><rect x="86" y="3" width="14" height="14"/><rect x="101" y="3" width="20" height="14"/><rect x="122" y="3" width="9" height="14"/><rect x="132" y="3" width="28" height="14"/><rect x="161" y="3" width="13" height="14"/><rect x="175" y="3" width="18" height="14"/><rect x="194" y="3" width="22" height="14"/><rect x="217" y="3" width="11" height="14"/><rect x="229" y="3" width="20" height="14"/><rect x="250" y="3" width="14" height="14"/><rect x="265" y="3" width="26" height="14"/><rect x="292" y="3" width="13" height="14"/><rect x="306" y="3" width="18" height="14"/><rect x="325" y="3" width="22" height="14"/><rect x="348" y="3" width="9" height="14"/><rect x="358" y="3" width="20" height="14"/><rect x="379" y="3" width="14" height="14"/><rect x="394" y="3" width="28" height="14"/><rect x="423" y="3" width="11" height="14"/><rect x="435" y="3" width="22" height="14"/><rect x="458" y="3" width="13" height="14"/><rect x="472" y="3" width="18" height="14"/><rect x="491" y="3" width="22" height="14"/><rect x="514" y="3" width="9" height="14"/><rect x="524" y="3" width="20" height="14"/><rect x="545" y="3" width="14" height="14"/><rect x="560" y="3" width="28" height="14"/><rect x="589" y="3" width="11" height="14"/><rect x="601" y="3" width="22" height="14"/><rect x="624" y="3" width="13" height="14"/>
+      </g>
+    </g>
+    <g transform="translate(0,44)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">. . .</text>
+    </g>
+    <g transform="translate(0,62)">
+      <text x="0" y="14" font-size="11" fill="#4a463f">warp k</text>
+      <g fill="#2b5d6a">
+        <rect x="50" y="3" width="16" height="14"/><rect x="67" y="3" width="12" height="14"/><rect x="80" y="3" width="22" height="14"/><rect x="103" y="3" width="18" height="14"/><rect x="122" y="3" width="26" height="14"/><rect x="149" y="3" width="10" height="14"/><rect x="160" y="3" width="20" height="14"/><rect x="181" y="3" width="14" height="14"/><rect x="196" y="3" width="22" height="14"/><rect x="219" y="3" width="11" height="14"/><rect x="231" y="3" width="18" height="14"/><rect x="250" y="3" width="22" height="14"/><rect x="273" y="3" width="9" height="14"/><rect x="283" y="3" width="20" height="14"/><rect x="304" y="3" width="14" height="14"/><rect x="319" y="3" width="26" height="14"/><rect x="346" y="3" width="13" height="14"/><rect x="360" y="3" width="18" height="14"/><rect x="379" y="3" width="22" height="14"/><rect x="402" y="3" width="9" height="14"/><rect x="412" y="3" width="20" height="14"/><rect x="433" y="3" width="14" height="14"/><rect x="448" y="3" width="26" height="14"/><rect x="475" y="3" width="11" height="14"/><rect x="487" y="3" width="22" height="14"/><rect x="510" y="3" width="13" height="14"/><rect x="524" y="3" width="18" height="14"/><rect x="543" y="3" width="22" height="14"/><rect x="566" y="3" width="9" height="14"/><rect x="576" y="3" width="20" height="14"/><rect x="597" y="3" width="14" height="14"/><rect x="612" y="3" width="28" height="14"/>
+      </g>
+    </g>
+  </g>
+  <text x="700" y="208" font-size="11" fill="#4a463f">thousands of</text>
+  <text x="700" y="222" font-size="11" fill="#4a463f">warps in flight</text>
+</svg>
+<figcaption><span class="figlabel">Figure 2.</span> Today vs. after a port. The structure is the same — a sea of independent trajectories — but the granularity goes from 32 fat workers to 100,000 thin ones. The mapping is the easy part; making the thin workers actually stay busy is where the real work is.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="divergence"><span class="num">4</span>The central obstacle: thread divergence</h2>
+
+<p>
+Imagine 32 lanes of a warp each picking up a fresh trajectory. They all execute the scattering loop in lockstep. After two scatters, lane 0's particle is below <code>vcut</code> and "wants" to exit the loop — but it cannot, because the other 31 lanes are still scattering. Lane 0 sits idle (the GPU calls this "masked off") and consumes a slot on the warp until the <em>last</em> trajectory in the warp finishes.
+</p>
+
+<p>
+For a Monte Carlo where the per-trajectory cost is roughly constant, this barely matters. For DaMaSCUS, where trajectory cost varies by 100× or more, it can be devastating.
+</p>
+
+<figure>
+<svg viewBox="0 0 880 230" xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif">
+  <!-- A schematic of 8 lanes in a warp with different trajectory lengths -->
+  <text x="20" y="22" font-size="14" font-weight="600" fill="#1c1a17">A warp's wall-clock cost = the longest trajectory in the warp</text>
+  <g transform="translate(20,42)">
+    <!-- timeline axis -->
+    <line x1="80" y1="0" x2="820" y2="0" stroke="#c8bfae" stroke-width="1"/>
+    <text x="80" y="-6" font-size="10" fill="#4a463f">t = 0</text>
+    <text x="800" y="-6" font-size="10" fill="#4a463f">t = T</text>
+    <!-- 8 lanes -->
+    <g>
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 0</text>
+      <rect x="80"  y="10" width="120" height="16" fill="#2b5d6a"/>
+      <rect x="200" y="10" width="620" height="16" fill="#c8bfae" stroke="#a4441f" stroke-dasharray="3 3"/>
+      <text x="510" y="22" font-size="11" fill="#a4441f" font-style="italic">idle, waiting for warp-mates</text>
+    </g>
+    <g transform="translate(0,28)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 1</text>
+      <rect x="80"  y="10" width="280" height="16" fill="#2b5d6a"/>
+      <rect x="360" y="10" width="460" height="16" fill="#c8bfae" stroke="#a4441f" stroke-dasharray="3 3"/>
+    </g>
+    <g transform="translate(0,56)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 2</text>
+      <rect x="80"  y="10" width="160" height="16" fill="#2b5d6a"/>
+      <rect x="240" y="10" width="580" height="16" fill="#c8bfae" stroke="#a4441f" stroke-dasharray="3 3"/>
+    </g>
+    <g transform="translate(0,84)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 3</text>
+      <rect x="80"  y="10" width="60" height="16" fill="#2b5d6a"/>
+      <rect x="140" y="10" width="680" height="16" fill="#c8bfae" stroke="#a4441f" stroke-dasharray="3 3"/>
+    </g>
+    <g transform="translate(0,112)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 4</text>
+      <rect x="80"  y="10" width="740" height="16" fill="#2b5d6a"/>
+      <text x="450" y="22" font-size="11" fill="#fbf8f1">unlucky long trajectory — keeps the whole warp alive</text>
+    </g>
+    <g transform="translate(0,140)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">lane 5</text>
+      <rect x="80"  y="10" width="90" height="16" fill="#2b5d6a"/>
+      <rect x="170" y="10" width="650" height="16" fill="#c8bfae" stroke="#a4441f" stroke-dasharray="3 3"/>
+    </g>
+    <g transform="translate(0,168)">
+      <text x="0" y="20" font-size="11" fill="#4a463f">. . .</text>
+    </g>
+  </g>
+</svg>
+<figcaption><span class="figlabel">Figure 3.</span> Divergence in time. Solid teal = useful work; dashed = the lane is idle but cannot retire because its 31 warp-mates haven't finished. With a heavy-tailed length distribution, the average lane utilization can easily drop below 30%.</figcaption>
+</figure>
+
+<p>
+There are also <em>local</em> sources of divergence inside a single iteration: the <code>FormFactor</code> branch in <code>Scatter()</code>, the layer-by-layer ray-march in <code>FreePathVector()</code>, the <code>PREM_Layer()</code> if-cascade, the rejection sampling loop in <code>MaxwellSample()</code>. These are individually small but compound. The fix is the same in each case: <em>sort / partition threads so that warp-mates do similar work</em>, or refactor the algorithm so the worst branch is no worse than the best.
+</p>
+
+<aside class="pullquote">
+"The performance of a GPU MC is determined less by how fast each step runs and more by how well-matched the steps across threads are."
+</aside>
+
+<!-- ============================================================ -->
+<h2 id="architectures"><span class="num">5</span>Two architectural designs</h2>
+
+<h3>Option A — Naive: one kernel, one trajectory per thread, run to completion</h3>
+<p>
+The smallest possible port: lift <code>ParticleTrack</code> almost verbatim into a <code>__device__</code> function, launch one thread per trajectory, wait for them all to finish. This is what a one-week prototype looks like. It should work, and on a low-cross-section parameter point it may show a large speedup over a single CPU core. The actual number should be measured, especially against the full MPI CPU node you normally use. On a "traffic jam" parameter point it can be barely faster than the CPU because of the divergence pattern in Figure 3.
+</p>
+
+<h3>Option B — Persistent threads with a work pool</h3>
+<p>
+Allocate a fixed number of threads (sized to fill the GPU once), and give each thread a loop: pull the next trajectory index from a global atomic counter, simulate it, write the depth-crossing results to an output buffer, then loop. Short trajectories don't strand their lane — the lane immediately pulls a new trajectory. This is sometimes called the <em>regeneration</em> or <em>persistent kernel</em> pattern.
+</p>
+
+<p>
+There is one DaMaSCUS-specific wrinkle: the present CPU code does not simulate a fixed number of main-run trajectories. It keeps running until every isodetection ring has collected <code>Local_SampleSize_Velocity</code> saved velocity samples (<code>main.cpp:204</code>, <code>main.cpp:230</code>), while still accumulating density weights for all crossings. A GPU work pool therefore needs a stopping rule based on per-ring quotas plus a safe way to keep the weight sums and counters unbiased. A global "simulate exactly N trajectories" kernel is fine for a prototype, but it is not yet the production semantics.
+</p>
+
+<figure>
+<svg viewBox="0 0 880 220" xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif">
+  <!-- Work pool diagram -->
+  <rect x="20" y="20" width="200" height="170" fill="#fbf8f1" stroke="#2b5d6a"/>
+  <text x="120" y="44" text-anchor="middle" font-size="13" font-weight="600" fill="#2b5d6a">global work pool</text>
+  <text x="120" y="62" text-anchor="middle" font-size="11" fill="#4a463f">atomic counter: next trajectory #</text>
+  <g transform="translate(40,80)">
+    <rect x="0" y="0" width="160" height="22" fill="#efe9da" stroke="#c8bfae"/>
+    <text x="80" y="15" text-anchor="middle" font-size="11" fill="#1c1a17">trajectory 1,043,217</text>
+    <rect x="0" y="26" width="160" height="22" fill="#efe9da" stroke="#c8bfae"/>
+    <text x="80" y="41" text-anchor="middle" font-size="11" fill="#1c1a17">trajectory 1,043,218</text>
+    <rect x="0" y="52" width="160" height="22" fill="#efe9da" stroke="#c8bfae"/>
+    <text x="80" y="67" text-anchor="middle" font-size="11" fill="#1c1a17">trajectory 1,043,219</text>
+    <rect x="0" y="78" width="160" height="22" fill="#efe9da" stroke="#c8bfae"/>
+    <text x="80" y="93" text-anchor="middle" font-size="11" fill="#1c1a17">. . .</text>
+  </g>
+
+  <!-- Arrows out -->
+  <g stroke="#2b5d6a" stroke-width="1.4" fill="none">
+    <path d="M 220 60  C 280 60, 280 60, 340 60" marker-end="url(#arr)"/>
+    <path d="M 220 100 C 280 100, 280 100, 340 100" marker-end="url(#arr)"/>
+    <path d="M 220 140 C 280 140, 280 140, 340 140" marker-end="url(#arr)"/>
+  </g>
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#2b5d6a"/>
+    </marker>
+  </defs>
+
+  <!-- Persistent threads -->
+  <g transform="translate(340,40)">
+    <rect x="0" y="0" width="220" height="50" fill="#fbf8f1" stroke="#2b5d6a"/>
+    <text x="110" y="22" text-anchor="middle" font-size="12" font-weight="600" fill="#2b5d6a">persistent thread #14227</text>
+    <text x="110" y="40" text-anchor="middle" font-size="11" fill="#4a463f">loop: { pull-job; run; emit-result; }</text>
+  </g>
+  <g transform="translate(340,80)">
+    <rect x="0" y="0" width="220" height="50" fill="#fbf8f1" stroke="#2b5d6a"/>
+    <text x="110" y="22" text-anchor="middle" font-size="12" font-weight="600" fill="#2b5d6a">persistent thread #14228</text>
+    <text x="110" y="40" text-anchor="middle" font-size="11" fill="#4a463f">loop: { pull-job; run; emit-result; }</text>
+  </g>
+  <g transform="translate(340,120)">
+    <rect x="0" y="0" width="220" height="50" fill="#fbf8f1" stroke="#2b5d6a"/>
+    <text x="110" y="22" text-anchor="middle" font-size="12" font-weight="600" fill="#2b5d6a">persistent thread #14229</text>
+    <text x="110" y="40" text-anchor="middle" font-size="11" fill="#4a463f">loop: { pull-job; run; emit-result; }</text>
+  </g>
+
+  <!-- Arrows to output buffer -->
+  <g stroke="#a4441f" stroke-width="1.4" fill="none">
+    <path d="M 560 65 C 620 65, 620 100, 680 100" marker-end="url(#arr2)"/>
+    <path d="M 560 105 C 620 105, 620 110, 680 110" marker-end="url(#arr2)"/>
+    <path d="M 560 145 C 620 145, 620 120, 680 120" marker-end="url(#arr2)"/>
+  </g>
+  <defs>
+    <marker id="arr2" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#a4441f"/>
+    </marker>
+  </defs>
+  <rect x="680" y="60" width="180" height="120" fill="#fbf8f1" stroke="#a4441f"/>
+  <text x="770" y="82" text-anchor="middle" font-size="13" font-weight="600" fill="#a4441f">crossing buffer</text>
+  <text x="770" y="100" text-anchor="middle" font-size="11" fill="#4a463f">(velocity, weight, ring)</text>
+  <text x="770" y="118" text-anchor="middle" font-size="11" fill="#4a463f">written via atomic push</text>
+  <text x="770" y="150" text-anchor="middle" font-size="11" fill="#4a463f">drained to host every N batches</text>
+</svg>
+<figcaption><span class="figlabel">Figure 4.</span> Persistent-threads layout. The launched threads outlive any one trajectory; they keep pulling from a shared work pool until the global counter is exhausted. A short trajectory frees its lane immediately. This is the architecture that pays for itself on heavy-tail workloads.</figcaption>
+</figure>
+
+<p>
+Option B is a few weeks of careful engineering rather than one week, but it is the design that will hold up across DaMaSCUS's full parameter space — especially for the kind of high-cross-section runs where the speed-ratio reweighting matters.
+</p>
+
+<aside class="note"><span class="label">Useful intermediate</span>
+Between A and B sits a "<strong>sort and relaunch</strong>" hybrid: every <em>k</em> steps, stop, count how many particles are still alive, compact them to the front of the buffer, and relaunch with only the survivors. Cheaper to implement than full persistent-threads but recovers most of the load-balancing benefit. This is the standard pattern in particle-transport codes like OpenMC, FRED-M, and Geant4-on-GPU forks.
+</aside>
+
+<!-- ============================================================ -->
+<h2 id="refactor"><span class="num">6</span>What concretely changes in the code</h2>
+
+<p>
+Below is a not-quite-exhaustive list of things that move or change. I have written them in the order they would bite you during the port.
+</p>
+
+<h3>The PRNG</h3>
+<p>
+<code>std::mt19937</code> does not exist on the GPU. The standard replacement is cuRAND's Philox4x32 or XORWOW state, one per thread, seeded deterministically from a global seed and the trajectory index. Replace every <code>ProbabilitySample</code>, <code>ThetaSample</code>, <code>PhiSample</code>, <code>MaxwellSample</code> with a GPU-backed version, and the same goes for the <code>std::uniform_real_distribution</code> call inside <code>SampleSRDMSpeed</code> (<code>SRDM_Flux.cpp:197</code>). <strong>Side effect</strong>: the random stream changes relative to historical CPU runs, so old outputs will not reproduce bit-for-bit. But the current CPU code already seeds from <code>std::random_device</code> (<code>main.cpp:102</code>), so a counter-based Philox design with an explicit seed can actually improve reproducibility for future validation.
+</p>
+
+<h3>Eigen</h3>
+<p>
+<code>Eigen::Vector3d</code> is used throughout. Eigen has some CUDA support, but in a kernel-hot path it is usually cleaner to define your own POD struct:
+</p>
+<pre><code>struct vec3 { double x, y, z; };
+__host__ __device__ inline vec3 operator+(vec3 a, vec3 b);
+__host__ __device__ inline double dot(vec3 a, vec3 b);
+__host__ __device__ inline vec3 normalize(vec3 v);
+// ... etc.</code></pre>
+<p>
+Forty lines of header, no surprises, and every operation inlines.
+</p>
+
+<h3>Dynamic memory: <code>std::vector&lt;Event&gt;</code></h3>
+<p>
+This is the deepest cut. Today <code>ParticleTrack</code> returns a <code>Trajectory</code> holding a <code>std::vector&lt;Event&gt;</code> that grows with the number of scatters. GPUs hate per-thread dynamic allocation. Two viable options:
+</p>
+<ol>
+  <li><strong>Bounded buffer.</strong> Allocate a fixed-size <code>Event events[MAX_SCATTERS]</code> per thread; mark the trajectory as overflowed if it tries to exceed it. Fine if <code>MAX_SCATTERS</code> can be chosen comfortably (e.g., 99th-percentile + headroom). Wasteful in memory at high sigma.</li>
+  <li><strong>Streaming / online crossings.</strong> Notice that the main saved data are the <em>depth-crossing velocity and weight samples</em>, not the full event list. Refactor so that during the scattering loop, whenever the segment from the previous event to the new one would cross the detection sphere, you emit the crossing directly to a global buffer. Then no full trajectory ever needs to be stored. This is the more invasive change but the right one — and it will modestly improve cache behavior on the CPU build too.</li>
+</ol>
+<p>
+The streaming approach also simplifies the host side: instead of <code>DepthCrossing()</code> walking a stored trajectory, the crossings stream out as they happen. The <code>MPI_File_write</code> calls in <code>main.cpp:301–302</code> become a host-side drain of the GPU's output buffer in batches. The stream still needs to preserve the existing per-trajectory summaries: number of scatters, free-particle count, velocity-cutoff count, crossing count, and the weight sums used by <code>DM_EnergyDensity()</code> (or <code>SRDM_EnergyDensity()</code> when <code>HaloModel=="SRDMBeam"</code>).
+</p>
+
+<h3>PREM tables to constant memory</h3>
+<p>
+<code>PREM_Radii</code>, <code>a</code>, <code>b</code>, <code>c</code>, <code>d</code> arrays (<code>PREM.cpp:13–20</code>) and the elemental composition tables (<code>Elements_Core</code>, <code>Elements_Mantle</code>) are read-only and small. Mark them <code>__constant__</code>. The scatter-probability tables computed by <code>Initialize_PREM</code> are also constant only in the <code>FormFactor=="None"</code> path. For <em>any</em> non-<code>None</code> form factor — <code>HelmApproximation</code>, <code>ChargeScreening</code>, or <code>LightMediator</code> — <code>FreePathVector()</code> calls <code>Update_PREM(mX,sigma,vel.norm())</code>, which mutates global <code>g_PREM</code> and <code>Scatter_Probability_*</code> arrays based on the current particle velocity (<code>PREM.cpp:128</code>, called from <code>PREM.cpp:327</code>). That is safe in one serial CPU rank; it is a race on a GPU. The GPU port must make these values local to the thread, computed on demand, or looked up from a velocity table. The same applies to the SRDM flux table (<code>GlobalSRDMFlux</code>), but that one is genuinely immutable after <code>LoadSRDMFluxTable()</code> at startup, so a one-time host-to-device copy is enough.
+</p>
+
+<h3>Branching: the <code>FormFactor</code> string</h3>
+<p>
+Currently <code>FormFactor</code> is a global <code>std::string</code> compared at runtime by <code>Sample_Scattering_Angle()</code>, <code>FreePathVector()</code>, and <code>Update_PREM()</code>. On the GPU you want this as a compile-time enum + template parameter, so the form-factor branch disappears from the kernel:
+</p>
+<pre><code>enum class FormFactorKind { None, HelmApproximation, ChargeScreening, LightMediator };
+
+template &lt;FormFactorKind FF&gt;
+__global__ void simulate_trajectories(...);
+
+// Launch the right specialization once at startup, picked from the config string.</code></pre>
+<p>
+This templating is not only a performance cleanup. It is also the place to split the state model:
+</p>
+<ul>
+  <li><code>None</code> can use the precomputed constant scatter probabilities directly.</li>
+  <li><code>HelmApproximation</code>, <code>ChargeScreening</code>, and <code>LightMediator</code> all need thread-local, velocity-dependent probabilities or an interpolation table — they currently share the same <code>Update_PREM</code> mutation path on CPU.</li>
+</ul>
+
+<h3>Numerical inversions: Newton's method and <code>Find_Root</code></h3>
+<p>
+Two CPU-style inversions live in the hot path and need attention:
+</p>
+<ol>
+  <li><strong>Newton inside <code>FreePathVector</code></strong> (<code>PREM.cpp:306</code>). Iteration count is data-dependent — another divergence source. Cap iterations and fall back to bisection on non-convergence; the existing initial guess is already good.</li>
+  <li><strong><code>Find_Root</code> inside <code>Sample_Scattering_Angle</code> for <code>ChargeScreening</code></strong> (<code>Trajectory_Simulation.cpp:52</code>). This one is harder. It takes a <code>std::function&lt;double(double)&gt;</code> closure built per call, which (a) heap-allocates type-erased storage, and (b) is not <code>__device__</code>-callable. On the GPU it must be replaced with a typed-lambda or hand-inlined bisection / Brent's method with a fixed iteration count. The existing SRDM speed sampler already uses a 60-iteration bisection (<code>SRDM_Flux.cpp:229</code>) — that is the pattern to follow.</li>
+</ol>
+<p>
+Neither is expensive on CPU, but on the GPU the worst lane in the warp sets the warp's wall-clock, so cap and uniformize.
+</p>
+
+<h3>Double precision</h3>
+<p>
+DaMaSCUS uses <code>double</code> and some <code>long double</code> accumulators. <strong>Consumer GPUs are poor fp64 devices:</strong> <a href="https://images.nvidia.cn/aem-dam/Solutions/geforce/blackwell/nvidia-rtx-blackwell-gpu-architecture.pdf">NVIDIA's RTX 5090 / GB202 documentation</a> gives an fp64 rate of 1/64 the fp32 rate, and the RTX 4090 is in the same consumer-GPU class. Data-center GPUs such as H100 and <a href="https://www.amd.com/en/products/accelerators/instinct/mi300.html">MI300</a> are much better suited to this workload, with fp64 rates around half their fp32 vector rates. If you only have access to a consumer card, you have to choose: tolerate slow fp64, port only enough to learn from the prototype, or convert selected pieces to fp32 with careful validation. The PREM exponent integration, Helm total cross-section, and Newton inversion are the spots most sensitive to precision; the straight-line kinematics are probably less sensitive.
+</p>
+
+<h3>MPI on the outside, GPU on the inside</h3>
+<p>
+The cleanest design keeps MPI for inter-node coordination — one MPI rank per GPU. Each rank still does its <code>MPI_Reduce</code> at the end and writes its share via <code>MPI_File_write</code>. The kernel-launching code lives inside what used to be the per-rank trajectory <code>while</code> loop. This is also how every production-grade GPU MC code is structured (OpenMC, Shift, FRED-M).
+</p>
+
+<h3>Build system</h3>
+<p>
+<code>mpic++</code> becomes <code>nvcc</code> (or <code>hipcc</code>, <code>clang++</code> with SYCL) for the <code>.cu</code> files, with <code>mpic++</code> still compiling the I/O and orchestration code. The Makefile gains a handful of GPU-specific lines but does not change shape.
+</p>
+
+<!-- ============================================================ -->
+<h2 id="review"><span class="num">7</span>Code-review corrections</h2>
+
+<p>
+The broad interpretation above agrees with the current codebase: the dominant unit of work is an independent trajectory, and the hard GPU issue is a variable-length scattering loop. A few details need to be kept explicit, because they decide whether the refactor is merely a CUDA translation or a physics-preserving redesign.
+</p>
+
+<table class="matrix">
+  <thead>
+    <tr>
+      <th style="width:26%">Point</th>
+      <th style="width:38%">What the current code does</th>
+      <th style="width:36%">GPU implication</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Hot loop</td>
+      <td>The main run loops at <code>main.cpp:264</code>, calls <code>ParticleTrack()</code>, then calls <code>DepthCrossing()</code> and writes selected velocity/weight samples.</td>
+      <td>The kernel target is correctly identified, but the host-side quota and reduction logic are part of the algorithm, not incidental I/O.</td>
+    </tr>
+    <tr>
+      <td>Stopping rule</td>
+      <td>The run stops when each isodetection ring has enough saved velocity samples, not when a fixed number of trajectories has been simulated.</td>
+      <td>A production GPU version needs per-ring counters, overflow handling, and unbiased accumulation of weight sums for crossings that arrive after a ring's velocity file is full.</td>
+    </tr>
+    <tr>
+      <td>Form-factor state mutation</td>
+      <td>For <em>any</em> non-<code>None</code> form factor — <code>HelmApproximation</code>, <code>ChargeScreening</code>, or <code>LightMediator</code> — <code>FreePathVector()</code> calls <code>Update_PREM()</code> at every step, which mutates global <code>g_PREM</code> and <code>Scatter_Probability_*</code> arrays based on the current velocity.</td>
+      <td>This is the main correctness trap, and it now applies to three code paths instead of one. It must become thread-local, stateless, or table-driven before thousands of trajectories can run concurrently.</td>
+    </tr>
+    <tr>
+      <td>ChargeScreening root-finding</td>
+      <td><code>Sample_Scattering_Angle</code> uses <code>Find_Root</code> with a <code>std::function</code> closure for the <code>ChargeScreening</code> form factor.</td>
+      <td><code>std::function</code> is not GPU-callable. Replace with a typed lambda + bisection or a fixed-iteration Brent, in the style of <code>SampleSRDMSpeed</code>'s 60-step bisection.</td>
+    </tr>
+    <tr>
+      <td>SRDM halo model</td>
+      <td><code>HaloModel=="SRDMBeam"</code> swaps in <code>SRDMInitialCondition</code>, the angle-from-<code>rSunHat</code> ring index, and <code>SRDM_EnergyDensity()</code>. Speed sampling reads from <code>GlobalSRDMFlux</code> (loaded once from a file).</td>
+      <td>The new paths do not change the GPU kernel shape. <code>GlobalSRDMFlux</code> is immutable after load, so a one-time host-to-device copy of the speed/CDF arrays plus a templated halo-model parameter handles it.</td>
+    </tr>
+    <tr>
+      <td>Trajectory storage</td>
+      <td><code>Trajectory</code> owns a growing <code>std::vector&lt;Event&gt;</code>, and <code>DepthCrossing()</code> post-processes that vector.</td>
+      <td>Streaming crossings is the right refactor, but the stream must also emit per-trajectory summary counters and density-weight contributions.</td>
+    </tr>
+    <tr>
+      <td>Random numbers</td>
+      <td>Each MPI rank seeds <code>std::mt19937</code> from <code>std::random_device</code> (<code>main.cpp:102</code>). SRDM speed sampling also uses an <code>std::uniform_real_distribution</code>.</td>
+      <td>Historical bitwise reproducibility is already not guaranteed. A counter-based GPU RNG with explicit seed, used uniformly across halo models, can make future CPU/GPU studies cleaner.</td>
+    </tr>
+    <tr>
+      <td>Speedup claims</td>
+      <td>The code does not currently report scatter-count histograms or time spent inside each subroutine.</td>
+      <td>Any speedup number should be treated as a hypothesis until the CPU baseline and a small GPU prototype have measured divergence, precision cost, and output-buffer overhead.</td>
+    </tr>
+  </tbody>
+</table>
+
+<aside class="note"><span class="label">Most important correction</span>
+Do not put <code>Scatter_Probability_Core</code>, <code>Scatter_Probability_Mantle</code>, or <code>g_PREM</code> blindly into constant memory for any non-<code>None</code> form factor. The <code>None</code> path can use constant precomputed probabilities; the <code>HelmApproximation</code>, <code>ChargeScreening</code>, and <code>LightMediator</code> paths cannot unless the velocity dependence has been tabulated or otherwise made immutable.
+</aside>
+
+<!-- ============================================================ -->
+<h2 id="pros-cons"><span class="num">8</span>What you gain &amp; what you give up</h2>
+
+<table class="compare">
+  <thead>
+    <tr>
+      <th class="pro" style="width:50%">What it adds</th>
+      <th class="con" style="width:50%">What it takes away</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="pro">
+        <span class="h">Order-of-magnitude raw throughput.</span>
+        Plausible target for DaMaSCUS on a data-center GPU: tens of times faster than one CPU core for low-sigma runs, and still several times faster than a CPU node after load balancing. Treat the exact numbers as benchmark hypotheses, not promises.
+      </td>
+      <td class="con">
+        <span class="h">Code complexity.</span>
+        The simplest version of the kernel is still substantially harder to read than the current C++. Persistent-threads + streaming crossings is a real engineering project, not a weekend port.
+      </td>
+    </tr>
+    <tr>
+      <td class="pro">
+        <span class="h">Bigger sample sizes &amp; tighter statistics.</span>
+        At today's wall-clock budget you could push <code>Global_SampleSize_Velocity</code> 10–50× higher, materially shrinking the Poisson noise on the isodetection-ring densities — especially in the small rings where the current code is statistics-starved.
+      </td>
+      <td class="con">
+        <span class="h">Bit-for-bit continuity with prior random streams.</span>
+        Switching from <code>mt19937</code> to Philox changes the random stream. The physics is unchanged but identical input does not yield identical output. The upside is that an explicit counter-based seed can make future runs more reproducible than the current <code>random_device</code>-seeded CPU path.
+      </td>
+    </tr>
+    <tr>
+      <td class="pro">
+        <span class="h">Faster parameter scans.</span>
+        Each (<i>m</i><sub>χ</sub>, σ<sub>0</sub>) point on a constraint map is independent; with a GPU you can either run more points or run each point with higher statistics. The "traffic jam" regime in particular becomes accessible at sample sizes that are punitively slow on CPU.
+      </td>
+      <td class="con">
+        <span class="h">Eigen as a reading aid.</span>
+        Replacing Eigen with hand-rolled <code>vec3</code> ops costs you a little expressiveness. <code>v.cross(n).cross(ev)</code> becomes a sequence of calls. Worth it for inlining, but the source looks busier.
+      </td>
+    </tr>
+    <tr>
+      <td class="pro">
+        <span class="h">Cleaner trajectory recording.</span>
+        Forcing the streaming-crossings refactor is, on its own, an improvement: today the full event list lives in memory just so <code>DepthCrossing()</code> can post-process it. Emitting crossings online is more cache-friendly even on CPU.
+      </td>
+      <td class="con">
+        <span class="h">Harder debugging.</span>
+        <code>printf</code> from inside a kernel works but is awkward at scale; <code>cuda-gdb</code> is workable but not as ergonomic as <code>gdb</code>. Errors that manifest only at full occupancy (race conditions in the output buffer) require a different debugging muscle.
+      </td>
+    </tr>
+    <tr>
+      <td class="pro">
+        <span class="h">Better energy efficiency.</span>
+        Per joule, a GPU MC of this shape will beat a CPU MC by 3–10× on this workload. Not the headline metric, but matters if you're paying for cluster time or a cloud bill.
+      </td>
+      <td class="con">
+        <span class="h">Hardware dependency.</span>
+        DaMaSCUS today builds and runs anywhere with a C++ compiler and MPI. After a port, machines without a recent NVIDIA/AMD GPU run the slow fallback path (or nothing). You probably want to maintain both backends, which means a thin abstraction layer over the trajectory kernel.
+      </td>
+    </tr>
+    <tr>
+      <td class="pro">
+        <span class="h">An on-ramp to other modernization.</span>
+        The refactor naturally collects related cleanups: the dynamic-allocation removal, the form-factor templating, the immutable PREM tables, and a safer treatment of the <code>Initialize_PREM</code>/<code>Update_PREM</code> split. The CPU build benefits from most of these.
+      </td>
+      <td class="con">
+        <span class="h">A second mental model for contributors.</span>
+        New users and students contributing physics changes now need to know <em>which</em> kernel they're editing, and what's safe inside a <code>__device__</code> function. The library's accessibility goes down a notch.
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="study"><span class="num">9</span>How to decide if it is worth it</h2>
+
+<p>
+The purpose of the first pass should not be "port DaMaSCUS to the GPU." It should be "measure whether the GPU port has a credible payoff for the parameter space we actually care about." The study is worth doing if it can answer four questions:
+</p>
+
+<ol>
+  <li><strong>Where is the CPU time really going?</strong> If most wall time is trajectory physics, a GPU can help. If the bottleneck is MPI file output, per-ring sample starvation, or analysis-side post-processing, the first fix is elsewhere.</li>
+  <li><strong>How heavy-tailed are the trajectories?</strong> The mean scatter count is not enough. The useful quantities are median, 90th percentile, 99th percentile, maximum, and the fraction of total scatter steps contributed by the slowest 1% of trajectories.</li>
+  <li><strong>Which precision is actually required?</strong> A100/H100/MI300-class hardware can run double-heavy kernels well. Consumer GPUs make fp64 expensive enough that a pure-double port may disappoint.</li>
+  <li><strong>Can the physics be validated statistically?</strong> A GPU run will not match the CPU event-by-event. It needs to match distributions: crossing counts, ring densities, velocity distributions, weight moments, cutoff fractions, and scatter-count distributions.</li>
+</ol>
+
+<h3>Benchmark grid</h3>
+<p>
+Choose a small benchmark grid before writing GPU code. It should include at least three simulation configurations:
+</p>
+
+<table class="matrix">
+  <thead>
+    <tr>
+      <th style="width:24%">Case</th>
+      <th style="width:36%">Purpose</th>
+      <th style="width:40%">What it tells you</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Low σ / short tracks</td>
+      <td>Most particles have zero or one scatter.</td>
+      <td>Best-case GPU throughput; tests whether initialization, RNG, crossing emission, and host drain overheads are small enough.</td>
+    </tr>
+    <tr>
+      <td>Representative science point</td>
+      <td>A parameter point you actually expect to scan often.</td>
+      <td>The only speedup that really matters for the decision. Optimize for this unless the project goal is broader modernization.</td>
+    </tr>
+    <tr>
+      <td>Traffic-jam / high σ</td>
+      <td>Large scatter counts, cutoff events, and high trajectory-length variance.</td>
+      <td>Worst-case divergence and load-balancing pressure; decides whether naive one-thread-per-trajectory is enough.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>Measurements to collect</h3>
+<table class="matrix">
+  <thead>
+    <tr>
+      <th style="width:25%">Metric</th>
+      <th style="width:37%">How to measure it</th>
+      <th style="width:38%">Decision use</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>CPU throughput</td>
+      <td>Particles/sec, crossings/sec, accepted velocity samples/sec, and wall-clock time for initial and main runs.</td>
+      <td>Establishes the baseline. Compare GPU against the full CPU node you normally use, not only one core.</td>
+    </tr>
+    <tr>
+      <td>Scatter histogram</td>
+      <td>Record scatter count per trajectory: mean, median, p90, p99, p99.9, max.</td>
+      <td>Predicts divergence. A huge p99/median ratio means the naive GPU port will leave many lanes idle.</td>
+    </tr>
+    <tr>
+      <td>Time breakdown</td>
+      <td>Instrument <code>InitialCondition</code>, <code>FreePathVector</code>, <code>ScatterNucleus</code>, <code>Scatter</code>, <code>DepthCrossing</code>, and MPI writes.</td>
+      <td>Tells you whether to optimize physics kernels, output buffering, RNG, or crossing detection first.</td>
+    </tr>
+    <tr>
+      <td>Ring quota efficiency</td>
+      <td>Track crossings and saved samples per isodetection ring over time.</td>
+      <td>If a few rings are starved, the GPU may simulate many extra trajectories after most rings are already full. That affects the work-pool design.</td>
+    </tr>
+    <tr>
+      <td>Output volume</td>
+      <td>Measure bytes written per accepted sample and per simulated trajectory.</td>
+      <td>Decides how large the GPU crossing buffer must be, and whether host draining can be overlapped with simulation.</td>
+    </tr>
+    <tr>
+      <td>Precision sensitivity</td>
+      <td>Run controlled CPU experiments with selected calculations in <code>float</code>, <code>double</code>, and current <code>long double</code> accumulators.</td>
+      <td>Determines whether a consumer GPU is a meaningful target, or whether the port should assume HPC fp64 hardware.</td>
+    </tr>
+    <tr>
+      <td>Statistical validation</td>
+      <td>Compare density per ring, velocity moments, crossing counts, cutoff fraction, free fraction, and scatter-count distribution across seeds.</td>
+      <td>Defines success for CPU refactors and GPU prototypes. Distribution agreement matters more than byte equality.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>Stop / go rules</h3>
+<p>
+A useful framework is to set decision gates before implementation starts:
+</p>
+<ul>
+  <li><strong>Stop after profiling</strong> if fewer than roughly 70% of CPU wall-clock time is inside trajectory simulation and crossing detection. In that case, GPU acceleration is not attacking the dominant bottleneck yet.</li>
+  <li><strong>Do the CPU streaming refactor</strong> if <code>DepthCrossing()</code> and <code>std::vector&lt;Event&gt;</code> storage are nontrivial costs, or if high-sigma tracks produce large event lists. This pays off even without a GPU.</li>
+  <li><strong>Prototype the GPU</strong> if the scatter loop dominates and the representative science point has many independent trajectories. Start with a fixed number of trajectories, not the full per-ring quota logic.</li>
+  <li><strong>Do the engineered GPU design</strong> only if the naive prototype validates physics and shows that divergence or per-ring quota imbalance is the main remaining limiter.</li>
+  <li><strong>Deprioritize the port</strong> if the only available target is a consumer GPU, the required calculation is strongly fp64-bound, and the prototype fails to beat the normal MPI CPU node by at least a few times.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="plan"><span class="num">10</span>A pragmatic implementation plan</h2>
+
+<p>
+The safest plan is staged so that every stage either produces a useful CPU improvement or an answer about whether to continue.
+</p>
+
+<h3>Phase 0 — Choose benchmark cases and freeze validation outputs</h3>
+<p>
+Pick the three benchmark configurations above and run small, medium, and production-like sample sizes on the current CPU code. Save the config files, logs, density outputs, velocity files, and derived summary statistics. Add an explicit RNG seed option if possible; otherwise, run enough seeds that statistical variation is visible. The output of this phase is a baseline report, not code churn.
+</p>
+
+<h3>Phase 1 — Instrument the CPU code</h3>
+<p>
+Add lightweight timers and counters around the main components:
+</p>
+<ol>
+  <li><code>InitialCondition()</code> and random sampling.</li>
+  <li><code>ParticleTrack()</code> as a whole.</li>
+  <li><code>FreePathVector()</code>, including Newton iteration count and layer crossings.</li>
+  <li><code>ScatterNucleus()</code> and <code>Scatter()</code>.</li>
+  <li><code>Trajectory::DepthCrossing()</code>.</li>
+  <li>MPI file writes and final reductions.</li>
+</ol>
+
+<p>
+Also record trajectory-level summaries: scatter count, trajectory type, number of depth crossings, ring ids crossed, and whether the trajectory contributes saved velocity samples. If this phase shows that the GPU-relevant loop is not the bottleneck, stop here and optimize the actual bottleneck.
+</p>
+
+<h3>Phase 2 — CPU refactor toward streaming crossings</h3>
+<p>
+Replace the current "build full <code>Trajectory</code>, then call <code>DepthCrossing()</code>" workflow with an online crossing emitter. The minimal interface is:
+</p>
+<pre><code>struct TrackSummary {
+    int scatter_count;
+    int trajectory_type;
+    int crossing_count;
+    bool reached_vcut;
+};
+
+template &lt;class CrossingSink&gt;
+TrackSummary ParticleTrackStream(..., CrossingSink&amp;&amp; emit_crossing);</code></pre>
+<p>
+On CPU, <code>emit_crossing</code> can update the same counters, weights, and MPI write buffers used today. For validation, keep the old <code>ParticleTrack()</code> + <code>DepthCrossing()</code> path temporarily and compare both paths on the benchmark grid. This phase is successful if the streaming path reproduces the old distributions and is not slower.
+</p>
+
+<h3>Phase 3 — Remove global mutable physics state from the hot path</h3>
+<p>
+Split the form-factor behavior into explicit code paths. For <code>FormFactor=="None"</code>, precompute scatter probabilities once and treat them as immutable. For each of <code>HelmApproximation</code>, <code>ChargeScreening</code>, and <code>LightMediator</code>, replace <code>Update_PREM()</code>'s global mutation with one of three designs:
+</p>
+<ol>
+  <li><strong>Thread-local compute:</strong> calculate <code>g_PREM</code> and element probabilities locally from velocity when needed. Easiest to validate, possibly more math per scatter.</li>
+  <li><strong>Velocity table:</strong> tabulate total cross sections and probabilities over the relevant velocity range, then interpolate. More setup, less per-scatter work.</li>
+  <li><strong>Hybrid:</strong> compute exact values on CPU for validation and use a table in the GPU kernel once interpolation error is bounded.</li>
+</ol>
+<p>
+While here, replace the <code>Find_Root</code> + <code>std::function</code> closure in <code>Sample_Scattering_Angle</code>'s <code>ChargeScreening</code> branch (<code>Trajectory_Simulation.cpp:52</code>) with a fixed-iteration typed bisection, so the angle sampler is uniformly GPU-callable across all four form factors.
+</p>
+<p>
+This phase is the correctness hinge for the GPU port. Until it is done, a concurrent GPU implementation of any non-<code>None</code> form factor is unsafe.
+</p>
+
+<h3>Phase 4 — One-file GPU prototype</h3>
+<p>
+Write a narrow CUDA/HIP prototype for a fixed number of trajectories, starting with <code>FormFactor=="None"</code> and the standard halo (not SRDM). Use a simple POD <code>vec3</code>, Philox/counter-based RNG, constant PREM coefficient tables, and one thread per trajectory. The prototype can initially write one compact summary per trajectory rather than full velocity files. Add the non-<code>None</code> form factors and the SRDM halo only after the baseline configuration has validated.
+</p>
+<p>
+The acceptance test is not speed alone. It should match CPU distributions for scatter count, trajectory type, crossing count, ring distribution, velocity moments, and weight moments. Once validated, compare particles/sec and crossings/sec against one CPU core and the normal MPI CPU node.
+</p>
+
+<h3>Phase 5 — GPU crossing buffer and host drain</h3>
+<p>
+Add a device-side crossing buffer with atomic append or per-block staging. Drain it to the host in batches, update per-ring counters, and write velocity/weight samples in the same format as today. Preserve the existing distinction between "all crossings contribute to density weights" and "only the first <code>Local_SampleSize_Velocity</code> samples per ring are saved." This is where the prototype becomes a faithful simulator rather than a physics microbenchmark.
+</p>
+
+<h3>Phase 6 — Profile divergence and choose the load-balancing strategy</h3>
+<p>
+Use Nsight Compute, rocprof, or the equivalent profiler to measure warp execution efficiency, branch efficiency, register pressure, memory throughput, and atomic contention. Then choose the simplest load-balancing strategy that fixes the measured problem:
+</p>
+<ol>
+  <li><strong>Naive one-thread-per-trajectory</strong> if divergence is modest at the representative science point.</li>
+  <li><strong>Sort/compact/relaunch</strong> if long-tail trajectories dominate but persistent kernels are not yet justified.</li>
+  <li><strong>Persistent work pool</strong> if high-sigma runs are a core use case and compaction still leaves too much idle lane time.</li>
+</ol>
+
+<h3>Phase 7 — Restore MPI and production ergonomics</h3>
+<p>
+Keep MPI as the outer scaling layer: one rank per GPU, with the existing reductions and file organization preserved where possible. Add a build flag or backend selector so CPU and GPU implementations can be validated side by side. The production version should keep the CPU backend because it is simpler, portable, and useful for debugging.
+</p>
+
+<h3>Phase 8 — Decide</h3>
+<p>
+At the end of the study, make the decision from measured quantities:
+</p>
+
+<table class="matrix">
+  <thead>
+    <tr>
+      <th style="width:28%">Outcome</th>
+      <th style="width:72%">Interpretation</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Ship CPU refactor only</td>
+      <td>Streaming crossings and stateless form-factor code improve clarity or CPU speed, but the GPU prototype does not beat the MPI node enough to justify a second backend.</td>
+    </tr>
+    <tr>
+      <td>Ship naive GPU backend</td>
+      <td>Low/moderate-sigma science cases dominate, validation passes, and one-thread-per-trajectory is already several times faster than the normal CPU node.</td>
+    </tr>
+    <tr>
+      <td>Invest in engineered GPU backend</td>
+      <td>High-sigma traffic-jam cases matter, the prototype validates, and profiling shows divergence/load imbalance as the main remaining bottleneck.</td>
+    </tr>
+    <tr>
+      <td>Defer GPU work</td>
+      <td>The available hardware is fp64-poor, output/quota overhead dominates, or validation requires precision that erases the GPU advantage.</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="bottom"><span class="num">11</span>Bottom line</h2>
+
+<p>
+DaMaSCUS is a strong candidate for a GPU port in the sense that matters most — its trajectories are independent and there are a great many of them. It is a <em>conditional</em> candidate in the sense that matters second-most — its per-trajectory work is highly variable, and on the <code>chargescreening</code> branch <em>three</em> form-factor paths (<code>HelmApproximation</code>, <code>ChargeScreening</code>, <code>LightMediator</code>) mutate global velocity-dependent state. That means the honest expectation is:
+</p>
+
+<ul>
+  <li>A narrow prototype should be able to tell you quickly whether the physics kernel maps well to your available GPU.</li>
+  <li>A production-quality port needs streaming crossings, stateless/thread-local Helm handling, per-ring quota preservation, and measured load balancing.</li>
+  <li>The refactor can still pay back even if you stop before a full GPU backend, because no per-trajectory dynamic allocation, deterministic RNG, and streaming output are cleaner on CPU too.</li>
+</ul>
+
+<p>
+The thing that decides whether it is worth doing is the parameter regime you actually care about. If your science questions live mostly at modest cross-section where trajectories are short and uniform, even the naive port may be enough. If you routinely run deep into the traffic-jam regime that motivated the <code>commit 14be690</code> speed-ratio fix, then the simple port is only a diagnostic step; the real implementation needs streaming output plus load balancing. The next best move is therefore not a full rewrite, but a measured CPU instrumentation and streaming-refactor pass that makes the GPU decision much less speculative.
+</p>
+
+<div class="footer">
+  Notes generated as a working document — <code>gpu_refactor.html</code> in the project root. Edit freely.
+</div>
+
+</div>
+</body>
+</html>
